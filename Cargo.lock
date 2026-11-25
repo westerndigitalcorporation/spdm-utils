@@ -1221,6 +1221,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "spdm-transports"
+version = "1.0.0"
+dependencies = [
+ "bindgen",
+ "lazy_static",
+ "libmctp",
+ "libspdm",
+ "log",
+ "nix 0.29.0",
+ "once_cell",
+ "page_size",
+ "serialport",
+]
+
+[[package]]
 name = "spdm-utils"
 version = "1.0.0"
 dependencies = [
@@ -1230,15 +1245,12 @@ dependencies = [
  "env_logger",
  "futures",
  "inquire",
- "lazy_static",
- "libmctp",
  "libspdm",
  "log",
  "nix 0.29.0",
  "once_cell",
- "page_size",
- "serialport",
  "sha2",
+ "spdm-transports",
  "tokio",
  "which",
  "x509-parser",

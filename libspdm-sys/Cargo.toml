@@ -13,9 +13,6 @@ links = "libspdm"
 [features]
 default = ["std"]
 libspdm_tests = []
-pci = []
-nvme = []
-scsi = []
 
 no_std = []
 std = []

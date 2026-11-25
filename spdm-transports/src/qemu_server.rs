@@ -7,10 +7,12 @@
 //!
 
 use crate::io_buffers;
-use crate::spdm::TransportLayer;
-use crate::*;
+use crate::storage_standards::{AtaStatusErr, NvmeCmdStatus, ScsiAsc, SpdmStorageOperationCodes};
+use libspdm::libspdm_rs::*;
 use libspdm::spdm::LIBSPDM_MAX_SPDM_MSG_SIZE;
-use libspdm::spdm::SpdmContext;
+use libspdm::spdm::TransportLayer;
+use libspdm::spdm::{LibspdmReturnStatus, SpdmContext};
+use nix::errno::Errno;
 use once_cell::sync::Lazy;
 use std::ffi::c_void;
 use std::io::{Read, Write};
@@ -18,7 +20,6 @@ use std::net::{TcpListener, TcpStream};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 use std::sync::Mutex;
 use std::time::Duration;
-use storage_standards::{AtaStatusErr, NvmeCmdStatus, ScsiAsc, SpdmStorageOperationCodes};
 
 const SEND_RECEIVE_BUFFER_LEN: usize = LIBSPDM_MAX_SPDM_MSG_SIZE as usize;
 const TRANSPORT_MSG_BUF_SIZE: usize = 32;
@@ -719,7 +720,7 @@ fn qemu_storage_decode_transport_header(
         )
     };
 
-    if !spdm::LibspdmReturnStatus::libspdm_status_is_success(rc) {
+    if !LibspdmReturnStatus::libspdm_status_is_success(rc) {
         error!(
             "Malformed Storage Transport header: {:x?}",
             &transport_msg[..transport_msg_len]
@@ -871,14 +872,12 @@ unsafe extern "C" fn qemu_send_message_storage(
                         match SpdmStorageOperationCodes::try_from(hdr.spsp0_op).unwrap() {
                             SpdmStorageOperationCodes::Discovery => {
                                 debug!("Handling Storage Transport Discovery Command (IF_RECV)");
-                                assert!(spdm::LibspdmReturnStatus::libspdm_status_is_success(
-                                    unsafe {
-                                        libspdm_transport_storage_encode_discovery_response(
-                                            &mut transport_msg_len,
-                                            transport_msg.as_mut_ptr() as *mut c_void,
-                                        )
-                                    }
-                                ));
+                                assert!(LibspdmReturnStatus::libspdm_status_is_success(unsafe {
+                                    libspdm_transport_storage_encode_discovery_response(
+                                        &mut transport_msg_len,
+                                        transport_msg.as_mut_ptr() as *mut c_void,
+                                    )
+                                }));
                             }
                             SpdmStorageOperationCodes::PendingInfo => {
                                 debug!("Handling Storage Transport Pending Info Command (IF_RECV)");
@@ -886,16 +885,14 @@ unsafe extern "C" fn qemu_send_message_storage(
                                     "    - Pending response length: {:} bytes",
                                     libspdm_message_size
                                 );
-                                assert!(spdm::LibspdmReturnStatus::libspdm_status_is_success(
-                                    unsafe {
-                                        libspdm_transport_storage_encode_pending_info_response(
-                                            &mut transport_msg_len,
-                                            transport_msg.as_mut_ptr() as *mut c_void,
-                                            true,
-                                            u32::try_from(libspdm_message_size).unwrap(),
-                                        )
-                                    }
-                                ));
+                                assert!(LibspdmReturnStatus::libspdm_status_is_success(unsafe {
+                                    libspdm_transport_storage_encode_pending_info_response(
+                                        &mut transport_msg_len,
+                                        transport_msg.as_mut_ptr() as *mut c_void,
+                                        true,
+                                        u32::try_from(libspdm_message_size).unwrap(),
+                                    )
+                                }));
                             }
                             SpdmStorageOperationCodes::Message
                             | SpdmStorageOperationCodes::SecMessage => {
@@ -1121,7 +1118,7 @@ unsafe extern "C" fn qemu_receive_message_storage(
                             }
                         };
 
-                        if !spdm::LibspdmReturnStatus::libspdm_status_is_success(rc) {
+                        if !LibspdmReturnStatus::libspdm_status_is_success(rc) {
                             error!(
                                 "Failed to generate transport response, libspdm err: {:x}",
                                 rc
