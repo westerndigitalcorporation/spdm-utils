@@ -1144,7 +1144,7 @@ pub fn setup_pqc_requester_cert_chain(
 /// # Safety
 ///
 /// `spdm_context` must be a valid initialised libspdm requester context.
-#[cfg(not(feature = "no_std"))]
+#[cfg(feature = "std")]
 pub unsafe fn update_certificate_chain(spdm_context: *mut c_void) {
     let conn = libspdm_data_parameter_t {
         location: 1, // LIBSPDM_DATA_LOCATION_CONNECTION

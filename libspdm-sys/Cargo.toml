@@ -1,0 +1,28 @@
+[package]
+name = "libspdm-sys"
+repository = "https://github.com/westerndigitalcorporation/SPDM-Utils"
+description = "Raw FFI bindings to libspdm (https://github.com/DMTF/libspdm) generated with bindgen"
+version = "1.0.0"
+authors = [
+    "Alistair Francis <alistair.francis@wdc.com>",
+    "Wilfred Mallawa <wilfred.mallawa@wdc.com",
+]
+edition = "2024"
+links = "libspdm"
+
+[features]
+default = ["std"]
+libspdm_tests = []
+pci = []
+nvme = []
+scsi = []
+
+no_std = []
+std = []
+
+[build-dependencies]
+bindgen = "0.72.0"
+which = "6.0.0"
+
+[lints]
+workspace = true

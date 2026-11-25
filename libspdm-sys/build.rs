@@ -13,61 +13,25 @@ use which::which;
 
 fn main() {
     println!("cargo:rerun-if-changed=wrapper.h");
-    println!("cargo:rerun-if-changed=manifest/manifest.in.cbor");
+    println!("cargo:rerun-if-changed=../manifest/manifest.in.cbor");
 
-    // cargo:rustc-link-lib doesn't seem to support start-group/end-group
-    // so we manually pass the arguments
-    println!("cargo:rustc-link-arg=-Wl,--start-group");
+    let workspace_root = format!("{}/..", env!("CARGO_MANIFEST_DIR"));
 
-    if cfg!(feature = "pci") {
-        println!("cargo:rustc-link-arg=-lpci");
-    }
-
-    if cfg!(feature = "nvme") {
-        println!("cargo:rustc-link-arg=-lnvme");
-    }
-
-    println!("cargo:rustc-link-arg=-lmemlib");
-    println!("cargo:rustc-link-arg=-lmalloclib");
-    println!("cargo:rustc-link-arg=-ldebuglib");
-    println!("cargo:rustc-link-arg=-lplatform_lib");
-    println!("cargo:rustc-link-arg=-lssl");
-    println!("cargo:rustc-link-arg=-lcrypto");
-    println!("cargo:rustc-link-arg=-lcryptlib_openssl");
-    println!("cargo:rustc-link-arg=-lrnglib");
-
-    println!("cargo:rustc-link-arg=-lspdm_common_lib");
-    println!("cargo:rustc-link-arg=-lspdm_requester_lib");
-    println!("cargo:rustc-link-arg=-lspdm_responder_lib");
-    println!("cargo:rustc-link-arg=-lspdm_secured_message_lib");
-    println!("cargo:rustc-link-arg=-lspdm_secured_message_lib");
-    println!("cargo:rustc-link-arg=-lspdm_crypt_lib");
-    println!("cargo:rustc-link-arg=-lspdm_crypt_ext_lib");
-    println!("cargo:rustc-link-arg=-lspdm_transport_pcidoe_lib");
-    println!("cargo:rustc-link-arg=-lspdm_transport_mctp_lib");
-    println!("cargo:rustc-link-arg=-lspdm_transport_storage_lib");
-    println!("cargo:rustc-link-arg=-lspdm_transport_tcp_lib");
-
-    // Link SPDM Test Libraries
-    let mut builder = if cfg!(feature = "libspdm_tests") {
-        println!("cargo:rustc-link-arg=-lcommon_test_utility_lib");
-        println!("cargo:rustc-link-arg=-lspdm_responder_conformance_test_lib");
-
-        bindgen::Builder::default()
+    let mut builder = bindgen::Builder::default()
+        .clang_arg("-DLIBSPDM_HAL_PASS_SPDM_CONTEXT=1")
+        .header("wrapper.h")
+        .clang_arg(format!("-I{workspace_root}/third-party/libspdm/include"));
+    builder = builder.clang_arg(format!("-I{workspace_root}/third-party/libspdm"));
+    if cfg!(feature = "libspdm_tests") {
+        builder = builder
             .clang_arg("-DLIBSPDM_TESTS")
-            .clang_arg("-DLIBSPDM_HAL_PASS_SPDM_CONTEXT=1")
-            .header("wrapper.h")
-            .clang_arg("-Ithird-party/libspdm/include")
-            .clang_arg("-Ithird-party/libspdm")
-            .clang_arg("-Ithird-party/SPDM-Responder-Validator/include")
-            .clang_arg("-Ithird-party/SPDM-Responder-Validator/common_test_framework/include/")
-    } else {
-        bindgen::Builder::default()
-            .clang_arg("-DLIBSPDM_HAL_PASS_SPDM_CONTEXT=1")
-            .header("wrapper.h")
-            .clang_arg("-Ithird-party/libspdm/include")
-            .clang_arg("-Ithird-party/libspdm")
-    };
+            .clang_arg(format!(
+                "-I{workspace_root}/third-party/SPDM-Responder-Validator/include"
+            ))
+            .clang_arg(format!(
+                "-I{workspace_root}/third-party/SPDM-Responder-Validator/common_test_framework/include/"
+            ));
+    }
 
     if cfg!(feature = "std") {
         builder = builder.clang_arg("-DRUST_STD");
@@ -92,18 +56,9 @@ fn main() {
 
         let include_arg = format!("-I{sysroot}/usr/include/libspdm");
         builder = builder.clang_arg(include_arg);
-
-        println!("cargo:rustc-link-search={sysroot}/usr/lib/");
     } else if let Ok(staging_incdir) = env::var("STAGING_INCDIR") {
         // Append the `STAGING_INCDIR` information, used for Open-Embedded/Yocto
         builder = builder.clang_arg(format!("-I{staging_incdir}/libspdm"));
-    } else {
-        // Append the local build and tests, used for local manual builds
-        println!("cargo:rustc-link-search=third-party/libspdm/build/lib/");
-        #[cfg(feature = "libspdm_tests")]
-        {
-            println!("cargo:rustc-link-search=third-party/SPDM-Responder-Validator/build/lib/");
-        }
     }
 
     builder = builder.clang_arg("-DLIBSPDM_RECORD_TRANSCRIPT_DATA_SUPPORT=1");
@@ -128,10 +83,8 @@ fn main() {
         .write_to_file(out_path.join("bindings.rs"))
         .expect("Couldn't write bindings!");
 
-    println!("cargo:rustc-link-arg=-Wl,--end-group");
-
-    run_setup_certs("certs/bank-ecc384");
-    run_setup_certs("certs/bank-mldsa87");
+    run_setup_certs(&workspace_root, "certs/bank-ecc384");
+    run_setup_certs(&workspace_root, "certs/bank-mldsa87");
 
     // This script generates a `manifest.out.cbor` file that
     // is the serialised measurement manifest, to be used
@@ -140,7 +93,7 @@ fn main() {
     let script = "diag2cbor.rb";
     match which(script) {
         Ok(_) => {
-            let cmd = format!("{} manifest/manifest.in.cbor", script);
+            let cmd = format!("{script} {workspace_root}/manifest/manifest.in.cbor");
             let rc = Command::new("sh")
                 .arg("-c")
                 .arg(&cmd)
@@ -153,7 +106,7 @@ fn main() {
             }
 
             let serialised_cbor = rc.stdout;
-            let mut file = File::create("manifest/manifest.out.cbor")
+            let mut file = File::create(workspace_root.clone() + "/manifest/manifest.out.cbor")
                 .expect("failed to create manifest.out.cbor");
             file.write_all(&serialised_cbor)
                 .expect("failed to write save serialised data to `manifest.out.cbor`");
@@ -163,7 +116,7 @@ fn main() {
             let script = "cbor2pretty.rb";
             match which(script) {
                 Ok(_) => {
-                    let cmd = format!("{} manifest/manifest.out.cbor", script);
+                    let cmd = format!("{script} {workspace_root}/manifest/manifest.out.cbor");
                     let rc = Command::new("sh")
                         .arg("-c")
                         .arg(&cmd)
@@ -176,8 +129,9 @@ fn main() {
                     }
 
                     let pretty_format = rc.stdout;
-                    let mut file = File::create("manifest/manifest.pretty")
-                        .expect("failed to create manifest.pretty");
+                    let mut file =
+                        File::create(workspace_root.clone() + "/manifest/manifest.pretty")
+                            .expect("failed to create manifest.pretty");
                     file.write_all(&pretty_format)
                         .expect("failed to write to `manifest.pretty`");
                 }
@@ -199,17 +153,17 @@ fn main() {
 /// Runs `setup_certs.sh` for the given bank directory if its responder bundle
 /// is missing. Panics with the script's stdout/stderr if the script fails so
 /// missing-cert problems surface at build time rather than as runtime panics.
-fn run_setup_certs(bank_dir: &str) {
-    let bundle = format!("{}/alias/slot0/bundle_responder.certchain.der", bank_dir);
+fn run_setup_certs(workspace_root: &str, bank_dir: &str) {
+    let bundle = format!("{workspace_root}/{bank_dir}/alias/slot0/bundle_responder.certchain.der");
     if Path::new(&bundle).is_file() {
         return;
     }
 
-    let cwd = env::current_dir().unwrap().join(bank_dir);
+    let cwd = PathBuf::from(workspace_root).join(bank_dir);
     let out = Command::new("./setup_certs.sh")
         .current_dir(&cwd)
         .output()
-        .unwrap_or_else(|e| panic!("Failed to spawn setup_certs.sh in {}: {}", bank_dir, e));
+        .unwrap_or_else(|e| panic!("Failed to spawn setup_certs.sh in {:?}: {}", cwd, e));
 
     if !out.status.success() {
         eprintln!(

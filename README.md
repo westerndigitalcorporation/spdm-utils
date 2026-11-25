@@ -154,6 +154,12 @@ in a single burst down by chunking the SPDM message data into frames of digestib
 
 ## Build the binary
 
+SPDM-Utils is a Cargo workspace containing three crates:
+
+- `libspdm-sys`: raw FFI bindings to libspdm generated with bindgen.
+- `libspdm`: the Rust wrapper around libspdm used by SPDM-Utils.
+- `spdm-utils`: the `spdm_utils` binary.
+
 Then you can build SPDM-Utils with
 
 ```shell
@@ -165,7 +171,7 @@ cargo build --bin spdm_utils
 This is currently a work in progress
 
 ```shell
-cargo build --lib --features=no_std
+cargo build -p libspdm --no-default-features --features no_std
 ```
 
 ## Build with specific transports enabled
