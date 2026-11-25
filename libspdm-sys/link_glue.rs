@@ -24,11 +24,11 @@ pub fn emit() {
     // start-group/end-group so pass the linker arguments manually.
     println!("cargo:rustc-link-arg=-Wl,--start-group");
 
-    if cfg!(feature = "pci") {
+    if env::var("CARGO_FEATURE_PCI").is_ok() {
         println!("cargo:rustc-link-arg=-lpci");
     }
 
-    if cfg!(feature = "nvme") {
+    if env::var("CARGO_FEATURE_NVME").is_ok() {
         println!("cargo:rustc-link-arg=-lnvme");
     }
 
@@ -52,7 +52,7 @@ pub fn emit() {
     println!("cargo:rustc-link-arg=-lspdm_transport_storage_lib");
     println!("cargo:rustc-link-arg=-lspdm_transport_tcp_lib");
 
-    if cfg!(feature = "libspdm_tests") {
+    if env::var("CARGO_FEATURE_LIBSPDM_TESTS").is_ok() {
         println!("cargo:rustc-link-arg=-lcommon_test_utility_lib");
         println!("cargo:rustc-link-arg=-lspdm_responder_conformance_test_lib");
     }
@@ -69,7 +69,7 @@ pub fn emit() {
     } else if env::var("STAGING_INCDIR").is_err() {
         // Use the local build of libspdm and the responder validator
         println!("cargo:rustc-link-search={workspace_root}/third-party/libspdm/build/lib/");
-        if cfg!(feature = "libspdm_tests") {
+        if env::var("CARGO_FEATURE_LIBSPDM_TESTS").is_ok() {
             println!(
                 "cargo:rustc-link-search={workspace_root}/third-party/SPDM-Responder-Validator/build/lib/"
             );

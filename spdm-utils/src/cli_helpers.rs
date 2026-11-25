@@ -4,11 +4,11 @@
 
 //! Contains helper functions used in parsing the CLI arguments
 
-#[cfg(feature = "pci")]
-use crate::doe_pci_cfg::PcieDevInfo;
 use crate::*;
 #[cfg(feature = "pci")]
 use inquire::Select;
+#[cfg(feature = "pci")]
+use spdm_transports::doe_pci_cfg::PcieDevInfo;
 
 /// # Summary
 ///
