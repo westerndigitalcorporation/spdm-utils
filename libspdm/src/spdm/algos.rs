@@ -180,188 +180,194 @@ impl fmt::Display for SpdmAlgoKeyScheduleHmacHash {
     }
 }
 
-/// # Summary
-///
-/// Gets the base asym algorithm
-///
-/// # Parameter
-///
-/// * `cntx_ptr`: The SPDM context
-/// * `slot_id`: Session slot id
-///
-/// # Returns
-///
-/// Returns Ok(SpdmAlgoBaseHash) on success or a libspdm error code on error
-pub unsafe fn get_base_asym_algo(
-    cntx_ptr: *mut c_void,
-    slot_id: u8,
-) -> Result<SpdmAlgoBaseAsym, u32> {
-    let parameter = libspdm_rs::libspdm_data_parameter_t::new_connection(slot_id);
-    let mut spdm_algo_asym_hash = SpdmAlgoBaseAsym(0);
-    let hash_dptr = &mut spdm_algo_asym_hash.0 as *mut _ as *mut c_void;
-    let mut data_size: usize = core::mem::size_of::<u32>();
+impl SpdmContext {
+    /// # Summary
+    ///
+    /// Gets the base asym algorithm
+    ///
+    /// # Parameter
+    ///
+    /// * `cntx_ptr`: The SPDM context
+    /// * `slot_id`: Session slot id
+    ///
+    /// # Returns
+    ///
+    /// Returns Ok(SpdmAlgoBaseHash) on success or a libspdm error code on error
+    pub fn get_base_asym_algo(&self, slot_id: u8) -> Result<SpdmAlgoBaseAsym, u32> {
+        let cntx_ptr = self.as_ptr();
 
-    let ret = unsafe {
-        libspdm_rs::libspdm_get_data(
-            cntx_ptr,
-            libspdm_rs::libspdm_data_type_t_LIBSPDM_DATA_BASE_HASH_ALGO,
-            &parameter as *const libspdm_rs::libspdm_data_parameter_t,
-            hash_dptr,
-            &mut data_size,
-        )
-    };
+        let parameter = libspdm_rs::libspdm_data_parameter_t::new_connection(slot_id);
+        let mut spdm_algo_asym_hash = SpdmAlgoBaseAsym(0);
+        let hash_dptr = &mut spdm_algo_asym_hash.0 as *mut _ as *mut c_void;
+        let mut data_size: usize = core::mem::size_of::<u32>();
 
-    if LibspdmReturnStatus::libspdm_status_is_error(ret) {
-        return Err(ret);
+        let ret = unsafe {
+            libspdm_rs::libspdm_get_data(
+                cntx_ptr,
+                libspdm_rs::libspdm_data_type_t_LIBSPDM_DATA_BASE_HASH_ALGO,
+                &parameter as *const libspdm_rs::libspdm_data_parameter_t,
+                hash_dptr,
+                &mut data_size,
+            )
+        };
+
+        if LibspdmReturnStatus::libspdm_status_is_error(ret) {
+            return Err(ret);
+        }
+
+        Ok(spdm_algo_asym_hash)
     }
-
-    Ok(spdm_algo_asym_hash)
 }
 
-/// # Summary
-///
-/// Gets the base hash algorithm
-///
-/// # Parameter
-///
-/// * `cntx_ptr`: The SPDM context
-/// * `slot_id`: Session slot id
-///
-/// # Returns
-///
-/// Returns Ok(SpdmAlgoBaseHash) on success or a libspdm error code on error
-pub unsafe fn get_base_hash_algo(
-    cntx_ptr: *mut c_void,
-    slot_id: u8,
-) -> Result<SpdmAlgoBaseHash, u32> {
-    let parameter = libspdm_rs::libspdm_data_parameter_t::new_connection(slot_id);
-    let mut spdm_algo_base_hash = SpdmAlgoBaseHash(0);
-    let hash_dptr = &mut spdm_algo_base_hash.0 as *mut _ as *mut c_void;
-    let mut data_size: usize = core::mem::size_of::<u32>();
+impl SpdmContext {
+    /// # Summary
+    ///
+    /// Gets the base hash algorithm
+    ///
+    /// # Parameter
+    ///
+    /// * `cntx_ptr`: The SPDM context
+    /// * `slot_id`: Session slot id
+    ///
+    /// # Returns
+    ///
+    /// Returns Ok(SpdmAlgoBaseHash) on success or a libspdm error code on error
+    pub fn get_base_hash_algo(&self, slot_id: u8) -> Result<SpdmAlgoBaseHash, u32> {
+        let cntx_ptr = self.as_ptr();
 
-    let ret = unsafe {
-        libspdm_rs::libspdm_get_data(
-            cntx_ptr,
-            libspdm_rs::libspdm_data_type_t_LIBSPDM_DATA_BASE_HASH_ALGO,
-            &parameter as *const libspdm_rs::libspdm_data_parameter_t,
-            hash_dptr,
-            &mut data_size,
-        )
-    };
+        let parameter = libspdm_rs::libspdm_data_parameter_t::new_connection(slot_id);
+        let mut spdm_algo_base_hash = SpdmAlgoBaseHash(0);
+        let hash_dptr = &mut spdm_algo_base_hash.0 as *mut _ as *mut c_void;
+        let mut data_size: usize = core::mem::size_of::<u32>();
 
-    if LibspdmReturnStatus::libspdm_status_is_error(ret) {
-        return Err(ret);
+        let ret = unsafe {
+            libspdm_rs::libspdm_get_data(
+                cntx_ptr,
+                libspdm_rs::libspdm_data_type_t_LIBSPDM_DATA_BASE_HASH_ALGO,
+                &parameter as *const libspdm_rs::libspdm_data_parameter_t,
+                hash_dptr,
+                &mut data_size,
+            )
+        };
+
+        if LibspdmReturnStatus::libspdm_status_is_error(ret) {
+            return Err(ret);
+        }
+
+        Ok(spdm_algo_base_hash)
     }
-
-    Ok(spdm_algo_base_hash)
 }
 
-/// # Summary
-///
-/// Gets the algorithms negotiated in this context and prints them
-///
-/// # Parameter
-///
-/// * `cntx_ptr`: The SPDM context
-/// * `slot_id`: Session slot id
-///
-/// # Returns
-///
-/// Returns Ok(()) on success or a libspdm error code
-pub unsafe fn get_negotiated_algos(cntx_ptr: *mut c_void, slot_id: u8) -> Result<(), u32> {
-    debug!("The following algorithms were negotiated with the endpoint:");
-    let parameter = libspdm_rs::libspdm_data_parameter_t::new_connection(slot_id);
+impl SpdmContext {
+    /// # Summary
+    ///
+    /// Gets the algorithms negotiated in this context and prints them
+    ///
+    /// # Parameter
+    ///
+    /// * `cntx_ptr`: The SPDM context
+    /// * `slot_id`: Session slot id
+    ///
+    /// # Returns
+    ///
+    /// Returns Ok(()) on success or a libspdm error code
+    pub fn get_negotiated_algos(&self, slot_id: u8) -> Result<(), u32> {
+        let cntx_ptr = self.as_ptr();
 
-    let mut spdm_algo_base_asym = SpdmAlgoBaseAsym(0);
-    let asym_dptr = &mut spdm_algo_base_asym.0 as *mut _ as *mut c_void;
+        debug!("The following algorithms were negotiated with the endpoint:");
+        let parameter = libspdm_rs::libspdm_data_parameter_t::new_connection(slot_id);
 
-    let mut spdm_algo_base_hash = SpdmAlgoBaseHash(0);
-    let hash_dptr = &mut spdm_algo_base_hash.0 as *mut _ as *mut c_void;
+        let mut spdm_algo_base_asym = SpdmAlgoBaseAsym(0);
+        let asym_dptr = &mut spdm_algo_base_asym.0 as *mut _ as *mut c_void;
 
-    let mut spdm_dhe = SpdmAlgoDheNamedGroup(0);
-    let dhe_dptr = &mut spdm_dhe.0 as *mut _ as *mut c_void;
+        let mut spdm_algo_base_hash = SpdmAlgoBaseHash(0);
+        let hash_dptr = &mut spdm_algo_base_hash.0 as *mut _ as *mut c_void;
 
-    let mut spdm_aead_cipher = SpdmAlgoAeadCipherSuite(0);
-    let aead_dptr = &mut spdm_aead_cipher.0 as *mut _ as *mut c_void;
+        let mut spdm_dhe = SpdmAlgoDheNamedGroup(0);
+        let dhe_dptr = &mut spdm_dhe.0 as *mut _ as *mut c_void;
 
-    let mut spdm_key_sched = SpdmAlgoKeyScheduleHmacHash(0);
-    let key_sched_dptr = &mut spdm_key_sched.0 as *mut _ as *mut c_void;
+        let mut spdm_aead_cipher = SpdmAlgoAeadCipherSuite(0);
+        let aead_dptr = &mut spdm_aead_cipher.0 as *mut _ as *mut c_void;
 
-    let mut data_size: usize = core::mem::size_of::<u32>();
+        let mut spdm_key_sched = SpdmAlgoKeyScheduleHmacHash(0);
+        let key_sched_dptr = &mut spdm_key_sched.0 as *mut _ as *mut c_void;
 
-    let ret = unsafe {
-        libspdm_rs::libspdm_get_data(
-            cntx_ptr,
-            libspdm_rs::libspdm_data_type_t_LIBSPDM_DATA_BASE_ASYM_ALGO,
-            &parameter as *const libspdm_rs::libspdm_data_parameter_t,
-            asym_dptr,
-            &mut data_size,
-        )
-    };
+        let mut data_size: usize = core::mem::size_of::<u32>();
 
-    if LibspdmReturnStatus::libspdm_status_is_error(ret) {
-        return Err(ret);
+        let ret = unsafe {
+            libspdm_rs::libspdm_get_data(
+                cntx_ptr,
+                libspdm_rs::libspdm_data_type_t_LIBSPDM_DATA_BASE_ASYM_ALGO,
+                &parameter as *const libspdm_rs::libspdm_data_parameter_t,
+                asym_dptr,
+                &mut data_size,
+            )
+        };
+
+        if LibspdmReturnStatus::libspdm_status_is_error(ret) {
+            return Err(ret);
+        }
+        debug!("{}", spdm_algo_base_asym);
+        let ret = unsafe {
+            libspdm_rs::libspdm_get_data(
+                cntx_ptr,
+                libspdm_rs::libspdm_data_type_t_LIBSPDM_DATA_BASE_HASH_ALGO,
+                &parameter as *const libspdm_rs::libspdm_data_parameter_t,
+                hash_dptr,
+                &mut data_size,
+            )
+        };
+
+        if LibspdmReturnStatus::libspdm_status_is_error(ret) {
+            return Err(ret);
+        }
+        debug!("{}", spdm_algo_base_hash);
+
+        let ret = unsafe {
+            libspdm_rs::libspdm_get_data(
+                cntx_ptr,
+                libspdm_rs::libspdm_data_type_t_LIBSPDM_DATA_DHE_NAME_GROUP,
+                &parameter as *const libspdm_rs::libspdm_data_parameter_t,
+                dhe_dptr,
+                &mut data_size,
+            )
+        };
+
+        if LibspdmReturnStatus::libspdm_status_is_error(ret) {
+            return Err(ret);
+        }
+        debug!("{}", spdm_dhe);
+
+        let ret = unsafe {
+            libspdm_rs::libspdm_get_data(
+                cntx_ptr,
+                libspdm_rs::libspdm_data_type_t_LIBSPDM_DATA_AEAD_CIPHER_SUITE,
+                &parameter as *const libspdm_rs::libspdm_data_parameter_t,
+                aead_dptr,
+                &mut data_size,
+            )
+        };
+
+        if LibspdmReturnStatus::libspdm_status_is_error(ret) {
+            return Err(ret);
+        }
+        debug!("{}", spdm_aead_cipher);
+
+        let ret = unsafe {
+            libspdm_rs::libspdm_get_data(
+                cntx_ptr,
+                libspdm_rs::libspdm_data_type_t_LIBSPDM_DATA_KEY_SCHEDULE,
+                &parameter as *const libspdm_rs::libspdm_data_parameter_t,
+                key_sched_dptr,
+                &mut data_size,
+            )
+        };
+
+        if LibspdmReturnStatus::libspdm_status_is_error(ret) {
+            return Err(ret);
+        }
+        debug!("{}", spdm_key_sched);
+
+        Ok(())
     }
-    debug!("{}", spdm_algo_base_asym);
-    let ret = unsafe {
-        libspdm_rs::libspdm_get_data(
-            cntx_ptr,
-            libspdm_rs::libspdm_data_type_t_LIBSPDM_DATA_BASE_HASH_ALGO,
-            &parameter as *const libspdm_rs::libspdm_data_parameter_t,
-            hash_dptr,
-            &mut data_size,
-        )
-    };
-
-    if LibspdmReturnStatus::libspdm_status_is_error(ret) {
-        return Err(ret);
-    }
-    debug!("{}", spdm_algo_base_hash);
-
-    let ret = unsafe {
-        libspdm_rs::libspdm_get_data(
-            cntx_ptr,
-            libspdm_rs::libspdm_data_type_t_LIBSPDM_DATA_DHE_NAME_GROUP,
-            &parameter as *const libspdm_rs::libspdm_data_parameter_t,
-            dhe_dptr,
-            &mut data_size,
-        )
-    };
-
-    if LibspdmReturnStatus::libspdm_status_is_error(ret) {
-        return Err(ret);
-    }
-    debug!("{}", spdm_dhe);
-
-    let ret = unsafe {
-        libspdm_rs::libspdm_get_data(
-            cntx_ptr,
-            libspdm_rs::libspdm_data_type_t_LIBSPDM_DATA_AEAD_CIPHER_SUITE,
-            &parameter as *const libspdm_rs::libspdm_data_parameter_t,
-            aead_dptr,
-            &mut data_size,
-        )
-    };
-
-    if LibspdmReturnStatus::libspdm_status_is_error(ret) {
-        return Err(ret);
-    }
-    debug!("{}", spdm_aead_cipher);
-
-    let ret = unsafe {
-        libspdm_rs::libspdm_get_data(
-            cntx_ptr,
-            libspdm_rs::libspdm_data_type_t_LIBSPDM_DATA_KEY_SCHEDULE,
-            &parameter as *const libspdm_rs::libspdm_data_parameter_t,
-            key_sched_dptr,
-            &mut data_size,
-        )
-    };
-
-    if LibspdmReturnStatus::libspdm_status_is_error(ret) {
-        return Err(ret);
-    }
-    debug!("{}", spdm_key_sched);
-
-    Ok(())
 }

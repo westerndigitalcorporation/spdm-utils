@@ -15,17 +15,15 @@ use crate::cli_helpers;
 #[cfg(feature = "pci")]
 use crate::doe_pci_cfg::*;
 use crate::request;
-use crate::spdm;
 use crate::spdm::SpdmSessionInfo;
-use crate::spdm::get_measurement;
 use crate::tcg_concise_evidence_binding::check_tcg_dice_evidence_binding;
 #[cfg(feature = "libspdm_tests")]
 use crate::*;
-use core::ffi::c_void;
 use libspdm::libspdm_rs::{
     LIBSPDM_MAX_MEASUREMENT_RECORD_SIZE, LIBSPDM_SEVERITY_ERROR, LIBSPDM_SOURCE_CORE,
 };
 use libspdm::libspdm_status_construct;
+use libspdm::spdm::SpdmContext;
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
@@ -49,7 +47,7 @@ pub enum TestBackend {
 /// # Returns
 ///
 /// SpdmSessionInfo on Success, or any errors returned by the request.
-pub fn setup_test_backend(cntx: *mut c_void) -> Result<SpdmSessionInfo, u32> {
+pub fn setup_test_backend(cntx: &SpdmContext) -> Result<SpdmSessionInfo, u32> {
     let slot_id = 0;
 
     // Setup Basic Requester, this is the default config we use for spdm-utils.
@@ -63,14 +61,10 @@ pub fn setup_test_backend(cntx: *mut c_void) -> Result<SpdmSessionInfo, u32> {
         cli_helpers::parse_aead_cipher_suite(Some("AES_256_GCM".to_string())).unwrap(),
     )
     .unwrap();
-    unsafe {
-        spdm::initialise_connection(cntx, slot_id).unwrap();
-    }
-    let session_info = unsafe { spdm::start_session(cntx, slot_id, false).unwrap() };
+    cntx.initialise_connection(slot_id).unwrap();
+    let session_info = cntx.start_session(slot_id, false).unwrap();
     // Print out the negotiated algorithms
-    unsafe {
-        spdm::get_negotiated_algos(cntx, slot_id).unwrap();
-    }
+    cntx.get_negotiated_algos(slot_id).unwrap();
 
     info!("[{slot_id}] Listing Responder Capabilities");
     request::get_responder_capabilities(cntx);
@@ -95,7 +89,7 @@ pub fn setup_test_backend(cntx: *mut c_void) -> Result<SpdmSessionInfo, u32> {
 ///
 /// Success, or any errors returned by the request.
 pub fn do_tcg_dice_evidence_binding_request_checks(
-    cntx: *mut c_void,
+    cntx: &SpdmContext,
     session_info: &mut SpdmSessionInfo,
 ) -> Result<(), u32> {
     let slot_id = 0;
@@ -138,7 +132,7 @@ pub fn do_tcg_dice_evidence_binding_request_checks(
     // Setup a PSK session
     let mut session_info_psk;
     if cert_usage.sign_responses {
-        session_info_psk = unsafe { spdm::start_session(cntx, slot_id, true).unwrap() };
+        session_info_psk = cntx.start_session(slot_id, true).unwrap();
     } else {
         error!("[{slot_id}] Unable to sign Responses");
         return Err(0);
@@ -154,15 +148,8 @@ pub fn do_tcg_dice_evidence_binding_request_checks(
             let mut measurement_record: [u8; LIBSPDM_MAX_MEASUREMENT_RECORD_SIZE as usize] =
                 [0; LIBSPDM_MAX_MEASUREMENT_RECORD_SIZE as usize];
 
-            let ret = unsafe {
-                get_measurement(
-                    cntx,
-                    slot_id,
-                    true,
-                    measurement_index,
-                    &mut measurement_record,
-                )
-            };
+            let ret =
+                cntx.get_measurement(slot_id, true, measurement_index, &mut measurement_record);
 
             match ret {
                 Ok((dmtf_spec_measure_type, _measurement_record_length)) => {
@@ -235,7 +222,7 @@ pub fn do_tcg_dice_evidence_binding_request_checks(
 
 /// Request all measurement from the requester as both the measurement hash
 /// and raw-bitstream value of the measurement.
-pub fn request_all_measurements(cntx: *mut c_void) -> Result<(), u32> {
+pub fn request_all_measurements(cntx: &SpdmContext) -> Result<(), u32> {
     info!("---Probing all measurements as both hash and raw-bitstreams---");
     let mut measurement_record: [u8; LIBSPDM_MAX_MEASUREMENT_RECORD_SIZE as usize] =
         [0; LIBSPDM_MAX_MEASUREMENT_RECORD_SIZE as usize];
@@ -247,9 +234,8 @@ pub fn request_all_measurements(cntx: *mut c_void) -> Result<(), u32> {
             } else {
                 (false, "hash")
             };
-            unsafe {
-                let ret = get_measurement(
-                    cntx,
+            {
+                let ret = cntx.get_measurement(
                     slot_id,
                     raw_bitstream,
                     measurement_index,
@@ -309,23 +295,20 @@ pub fn request_all_measurements(cntx: *mut c_void) -> Result<(), u32> {
 /// Ok() Iff there were no error in setting the certificate, `reset-required`
 ///      error return case is treated as success.
 /// Panics on any other error in attempt to set-certificate.
-pub fn test_set_certificate(cntx: *mut c_void, cert_slot_id: u8) -> Result<(), ()> {
+pub fn test_set_certificate(cntx: &SpdmContext, cert_slot_id: u8) -> Result<(), ()> {
     if cert_slot_id >= 8 || cert_slot_id == 0 {
         error!("Invalid cert-slot-id {cert_slot_id} specified for set-certificate");
         return Err(());
     }
     let session_slot_id = 0;
 
-    let mut session_info = unsafe { spdm::start_session(cntx, session_slot_id, false).unwrap() };
+    let mut session_info = cntx.start_session(session_slot_id, false).unwrap();
 
-    let alias_cert = unsafe {
-        crate::libspdm_is_capabilities_flag_supported(
-            cntx as *const crate::libspdm_context_t,
-            true,
-            0,
-            crate::SPDM_GET_CAPABILITIES_RESPONSE_FLAGS_ALIAS_CERT_CAP,
-        )
-    };
+    let alias_cert = cntx.is_capabilities_flag_supported(
+        true,
+        0,
+        crate::SPDM_GET_CAPABILITIES_RESPONSE_FLAGS_ALIAS_CERT_CAP,
+    );
 
     // Do GetCsr
     if let Err(rc) = request::prepare_request(
@@ -508,7 +491,7 @@ pub fn test_set_certificate(cntx: *mut c_void, cert_slot_id: u8) -> Result<(), (
 /// # Returns
 ///
 /// Does not return, the process will exit after tests are complete.
-pub fn start_tests(cntx: *mut c_void, backend: TestBackend) -> ! {
+pub fn start_tests(cntx: &SpdmContext, backend: TestBackend) -> ! {
     match backend {
         #[cfg(feature = "pci")]
         TestBackend::DoeBackend => {
@@ -524,14 +507,11 @@ pub fn start_tests(cntx: *mut c_void, backend: TestBackend) -> ! {
 
     let mut session_info = setup_test_backend(cntx).unwrap();
 
-    let alias_cert = unsafe {
-        crate::libspdm_is_capabilities_flag_supported(
-            cntx as *const crate::libspdm_context_t,
-            true,
-            0,
-            crate::SPDM_GET_CAPABILITIES_RESPONSE_FLAGS_ALIAS_CERT_CAP,
-        )
-    };
+    let alias_cert = cntx.is_capabilities_flag_supported(
+        true,
+        0,
+        crate::SPDM_GET_CAPABILITIES_RESPONSE_FLAGS_ALIAS_CERT_CAP,
+    );
 
     if alias_cert
         && let Err(libpsm_err) =
@@ -569,7 +549,7 @@ pub fn start_tests(cntx: *mut c_void, backend: TestBackend) -> ! {
 /// failure. If during tests, the tests hang (do not complete), the `test.log`
 /// should be looked at to find the point of failure.
 #[allow(unused_variables)]
-pub fn responder_validator_tests(context: *mut c_void) -> Result<(), ()> {
+pub fn responder_validator_tests(context: &SpdmContext) -> Result<(), ()> {
     #[cfg(feature = "libspdm_tests")]
     {
         let mut m_spdm_test_group_capabilities_configs = [
@@ -1015,7 +995,7 @@ pub fn responder_validator_tests(context: *mut c_void) -> Result<(), ()> {
 
         unsafe {
             spdm_responder_conformance_test(
-                context,
+                context.as_ptr(),
                 &m_spdm_responder_validator_config as *const common_test_suite_config_t,
             );
         }

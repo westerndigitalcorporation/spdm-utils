@@ -259,7 +259,7 @@ unsafe extern "C" fn usb_i2c_receive_message(
 ///
 /// Panics if `SEND_BUFFER/RECEIVE_BUFFER` is occupied
 pub fn register_device(
-    context: *mut c_void,
+    context: &libspdm::spdm::SpdmContext,
     usb_dev: Option<String>,
     usb_baud: u32,
 ) -> Result<(), ()> {
@@ -300,21 +300,17 @@ pub fn register_device(
         })?
         .replace(port);
 
-    unsafe {
+    {
         let mctp_ctx = Some(libmctp::MCTPSMBusContext::new(
             SOURCE_ID,
             &MSG_TYPES,
             &VENDOR_IDS,
         ));
         *(MCTPCONTEXT.lock().unwrap()) = mctp_ctx;
-
-        libspdm_register_device_io_func(
-            context,
-            Some(usb_i2c_send_message),
-            Some(usb_i2c_receive_message),
-        );
-        io_buffers::libspdm_setup_io_buffers(context, SEND_RECEIVE_BUFFER_LEN, LIBSPDM_BUFFER_LEN)?;
     }
+
+    context.register_device_io(Some(usb_i2c_send_message), Some(usb_i2c_receive_message));
+    io_buffers::libspdm_setup_io_buffers(context, SEND_RECEIVE_BUFFER_LEN, LIBSPDM_BUFFER_LEN)?;
 
     Ok(())
 }

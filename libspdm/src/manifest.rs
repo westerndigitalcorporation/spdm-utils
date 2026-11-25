@@ -4,8 +4,7 @@
 
 use crate::libspdm_rs;
 use crate::libspdm_rs::LIBSPDM_MAX_MEASUREMENT_RECORD_SIZE;
-use crate::spdm::{get_base_hash_algo, get_measurement};
-use core::ffi::c_void;
+use crate::spdm::SpdmContext;
 use core::slice::from_raw_parts;
 use minicbor::bytes::ByteSlice;
 use minicbor::data::{Tag, Tagged};
@@ -460,7 +459,7 @@ const DIGESTS: u8 = RAW_BIT_STREAM - 1;
 /// This function will parse a Concise Evidence Binding manifest and replace
 /// the `spdm-indirect` entries with measurements.
 pub fn generate_direct_manifest<'a>(
-    context: *mut c_void,
+    context: &SpdmContext,
     slot_id: u8,
     measurement_manifest: &'a [u8],
 ) -> Result<SpdmToc<'a>, minicbor::decode::Error> {
@@ -477,16 +476,14 @@ pub fn generate_direct_manifest<'a>(
     for measurement_map in measurement_maps {
         if let Some(measurement_index) = measurement_map.mval.spdm_indirect {
             let mut measurement_record = [0; LIBSPDM_MAX_MEASUREMENT_RECORD_SIZE as usize];
-            let (dmtf_spec_measure_type, _measurement_record_length) = unsafe {
-                get_measurement(
-                    context,
+            let (dmtf_spec_measure_type, _measurement_record_length) = context
+                .get_measurement(
                     slot_id,
                     true,
                     measurement_index.index[0] as u32,
                     &mut measurement_record,
                 )
-                .unwrap()
-            };
+                .unwrap();
 
             let measurement_offset =
                 core::mem::size_of::<libspdm_rs::spdm_measurement_block_dmtf_t>();
@@ -508,7 +505,7 @@ pub fn generate_direct_manifest<'a>(
                                 as usize,
                         )
                     };
-                    let hash_algo = unsafe { get_base_hash_algo(context, slot_id).unwrap().0 };
+                    let hash_algo = context.get_base_hash_algo(slot_id).unwrap().0;
                     measurement_map.mval.digest = Some((hash_algo as i64, msg_buf.into()));
                 }
                 DEBUG_INFORMATION => {

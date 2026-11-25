@@ -150,7 +150,7 @@ unsafe extern "C" fn tcp_client_receive_message(
 ///
 /// Panics if `SEND_BUFFER/RECEIVE_BUFFER` is occupied
 pub fn register_device(
-    context: *mut c_void,
+    context: &libspdm::spdm::SpdmContext,
     port: u16,
     ip: Option<String>,
     trans: TransportLayer,
@@ -175,20 +175,18 @@ pub fn register_device(
 
     tcp_common::attach_state(context, state);
 
-    unsafe {
-        libspdm_register_device_io_func(
-            context,
-            Some(tcp_client_send_message),
-            Some(tcp_client_receive_message),
-        );
-        let spdm_msg_len = if trans == TransportLayer::Mctp {
-            tcp_common::MCTP_SPDM_MSG_LEN
-        } else {
-            SEND_RECEIVE_BUFFER_LEN
-        };
+    context.register_device_io(
+        Some(tcp_client_send_message),
+        Some(tcp_client_receive_message),
+    );
 
-        io_buffers::libspdm_setup_io_buffers(context, SEND_RECEIVE_BUFFER_LEN, spdm_msg_len)?;
-    }
+    let spdm_msg_len = if trans == TransportLayer::Mctp {
+        tcp_common::MCTP_SPDM_MSG_LEN
+    } else {
+        SEND_RECEIVE_BUFFER_LEN
+    };
+
+    io_buffers::libspdm_setup_io_buffers(context, SEND_RECEIVE_BUFFER_LEN, spdm_msg_len)?;
 
     Ok(())
 }

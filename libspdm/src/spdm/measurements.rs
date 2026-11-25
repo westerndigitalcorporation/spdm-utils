@@ -71,7 +71,7 @@ pub const LIBSPDM_MANIFEST_RAW_BITSTREAM_OFFSET: usize = 0x07;
 /// Err(), on failures to decode/save to file
 #[cfg(not(feature = "no_std"))]
 pub fn process_cbor_measurement_manifest(
-    context: *mut c_void,
+    context: &SpdmContext,
     slot_id: u8,
     measurement_manifest: &[u8],
 ) -> Result<(), ()> {
@@ -1167,7 +1167,7 @@ mod measurement_manifest_tests {
         // The manifest has no `spdm-indirect` entries, so the libspdm
         // context is never dereferenced and a null pointer can be used.
         assert_eq!(
-            process_cbor_measurement_manifest(ptr::null_mut(), 0, &manifest),
+            process_cbor_measurement_manifest(&SpdmContext::new(), 0, &manifest),
             Ok(())
         );
 
@@ -1197,7 +1197,7 @@ mod measurement_manifest_tests {
         // Garbage input should fail CBOR decoding.
         let garbage = [0xFF; 32];
         assert_eq!(
-            process_cbor_measurement_manifest(ptr::null_mut(), 0, &garbage),
+            process_cbor_measurement_manifest(&SpdmContext::new(), 0, &garbage),
             Err(())
         );
 

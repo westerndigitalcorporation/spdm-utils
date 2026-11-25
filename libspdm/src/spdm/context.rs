@@ -259,6 +259,27 @@ impl SpdmContext {
         self.context
     }
 
+    /// Create a temporary, non-owning view over an existing libspdm
+    /// context.
+    ///
+    /// This is for use from libspdm device IO and buffer callbacks,
+    /// which receive the raw context pointer from libspdm. The context
+    /// is wrapped in `ManuallyDrop` so it is not freed when the view
+    /// goes out of scope; the owned `SpdmContext` alive elsewhere
+    /// retains ownership.
+    ///
+    /// # Safety
+    ///
+    /// `context` must point to a valid, initialised libspdm context that
+    /// outlives the returned view.
+    pub unsafe fn borrowed(context: *mut c_void) -> core::mem::ManuallyDrop<SpdmContext> {
+        core::mem::ManuallyDrop::new(SpdmContext {
+            context,
+            context_layout: Layout::from_size_align(0, 8).unwrap(),
+            scratch: None,
+        })
+    }
+
     /// Register the transport layer encode/decode functions for `trans`
     /// and allocate the libspdm scratch buffer.
     ///
@@ -313,75 +334,6 @@ impl SpdmContext {
         }
     }
 
-    /// Create connection with the responder.
-    ///
-    /// Returns Err(ret), where ret is a libspdm return status indicating
-    /// an error.
-    pub fn initialise_connection(&self, slot_id: u8) -> Result<(), u32> {
-        unsafe { initialise_connection(self.context, slot_id) }
-    }
-
-    /// Manage/start an SPDM session.
-    ///
-    /// Returns the resulting session information or a libspdm return
-    /// status indicating an error.
-    pub fn start_session(&self, slot_id: u8, use_psk: bool) -> Result<SpdmSessionInfo, u32> {
-        unsafe { start_session(self.context, slot_id, use_psk) }
-    }
-
-    /// Get the negotiated SPDM version, capabilities and algorithms and
-    /// print them.
-    pub fn get_negotiated_algos(&self, slot_id: u8) -> Result<(), u32> {
-        unsafe { get_negotiated_algos(self.context, slot_id) }
-    }
-
-    /// Get all of the measurements from the responder.
-    #[cfg(not(feature = "no_std"))]
-    pub fn get_measurements(&self, slot_id: u8) -> Result<(), u32> {
-        unsafe { get_measurements(self.context, slot_id) }
-    }
-
-    /// Get the number of measurement blocks supported by the responder.
-    pub fn get_num_meas_blocks(
-        &self,
-        slot_id: u8,
-        measurement_record: &mut [u8; LIBSPDM_MAX_MEASUREMENT_RECORD_SIZE as usize],
-    ) -> Result<u8, u32> {
-        unsafe { get_num_meas_blocks(self.context, slot_id, measurement_record) }
-    }
-
-    /// Get a single measurement from the responder into `measurement_record`.
-    ///
-    /// Returns (dmtf_spec_measure_type, measurement_record_length) on
-    /// success.
-    #[cfg(not(feature = "no_std"))]
-    pub fn get_measurement(
-        &self,
-        slot_id: u8,
-        raw_bitstream: bool,
-        measurement_index: u32,
-        measurement_record: &mut [u8; LIBSPDM_MAX_MEASUREMENT_RECORD_SIZE as usize],
-    ) -> Result<(u8, u32), u32> {
-        unsafe {
-            get_measurement(
-                self.context,
-                slot_id,
-                raw_bitstream,
-                measurement_index,
-                measurement_record,
-            )
-        }
-    }
-
-    /// Send a RESPOND_IF_READY request for a pending response.
-    pub fn requester_respond_if_ready(
-        &self,
-        session_info: &mut SpdmSessionInfo,
-        expected_response_code: u8,
-    ) -> Result<(), u32> {
-        unsafe { requester_respond_if_ready(self.context, session_info, expected_response_code) }
-    }
-
     /// Returns true if the given requester and responder capability flags
     /// are supported by this context.
     pub fn is_capabilities_flag_supported(
@@ -400,14 +352,90 @@ impl SpdmContext {
         }
     }
 
-    /// The negotiated base asymmetric algorithm for `slot_id`.
-    pub fn get_base_asym_algo(&self, slot_id: u8) -> Result<SpdmAlgoBaseAsym, u32> {
-        unsafe { get_base_asym_algo(self.context, slot_id) }
+    /// Set the libspdm data item `data_type` to `data`.
+    ///
+    /// `parameter` selects the location (local/connection) and slot, see
+    /// [`libspdm_data_parameter_t::new_local()`] and
+    /// [`libspdm_data_parameter_t::new_connection()`].
+    ///
+    /// Returns Err(ret), where ret is a libspdm return status indicating
+    /// an error.
+    pub fn set_data<T>(
+        &self,
+        data_type: u32,
+        parameter: &libspdm_data_parameter_t,
+        data: &T,
+    ) -> Result<(), u32> {
+        let ret = unsafe {
+            libspdm_set_data(
+                self.context,
+                data_type,
+                parameter as *const libspdm_data_parameter_t,
+                data as *const T as *const c_void,
+                core::mem::size_of::<T>(),
+            )
+        };
+
+        if LibspdmReturnStatus::libspdm_status_is_error(ret) {
+            error!("Failed to set data (type: {})", data_type);
+            return Err(ret);
+        }
+        Ok(())
     }
 
-    /// The negotiated base hash algorithm for `slot_id`.
-    pub fn get_base_hash_algo(&self, slot_id: u8) -> Result<SpdmAlgoBaseHash, u32> {
-        unsafe { get_base_hash_algo(self.context, slot_id) }
+    /// Set the libspdm data item `data_type` to the byte slice `data`.
+    ///
+    /// As with [`SpdmContext::set_data`], except the data is a byte slice,
+    /// used for certificate chains and similar large items.
+    pub fn set_data_slice(
+        &self,
+        data_type: u32,
+        parameter: &libspdm_data_parameter_t,
+        data: &[u8],
+    ) -> Result<(), u32> {
+        let ret = unsafe {
+            libspdm_set_data(
+                self.context,
+                data_type,
+                parameter as *const libspdm_data_parameter_t,
+                data.as_ptr() as *mut c_void,
+                data.len(),
+            )
+        };
+
+        if LibspdmReturnStatus::libspdm_status_is_error(ret) {
+            error!("Failed to set data (type: {})", data_type);
+            return Err(ret);
+        }
+        Ok(())
+    }
+
+    /// Get the libspdm data item `data_type` into `data`.
+    ///
+    /// Returns Err(ret), where ret is a libspdm return status indicating
+    /// an error.
+    pub fn get_data<T>(
+        &self,
+        data_type: u32,
+        parameter: &libspdm_data_parameter_t,
+        data: &mut T,
+    ) -> Result<(), u32> {
+        let mut data_size = core::mem::size_of::<T>();
+        let ret = unsafe {
+            libspdm_get_data(
+                self.context,
+                data_type,
+                parameter as *const libspdm_data_parameter_t,
+                data as *mut T as *mut c_void,
+                &mut data_size,
+            )
+        };
+
+        if LibspdmReturnStatus::libspdm_status_is_error(ret) {
+            error!("Failed to get data (type: {})", data_type);
+            return Err(ret);
+        }
+        Ok(())
     }
 
     /// Attach an application state object to the context, taking
