@@ -18,6 +18,8 @@ pub use libspdm_sys as libspdm_rs;
 
 #[cfg(not(feature = "no_std"))]
 pub mod manifest;
+#[cfg(all(not(feature = "no_std"), feature = "libspdm_tests"))]
+pub mod validator_tests;
 #[macro_use]
 pub mod spdm;
 pub mod responder;
