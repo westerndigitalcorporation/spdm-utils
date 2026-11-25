@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["libspdm", "libspdm-sys", "spdm-utils"]
+members = ["libspdm", "libspdm-sys", "spdm-transports", "spdm-utils"]
 default-members = ["libspdm", "spdm-utils"]
 
 # Clippy lints that we ignore

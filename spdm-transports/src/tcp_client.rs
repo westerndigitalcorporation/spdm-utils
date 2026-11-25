@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright (C) 2022, Western Digital Corporation or its affiliates.
 
-//! This file allows setting up an spdm-utils TCP server using TCP/IP.
+//! This file allows connecting to an spdm-utils TCP server using TCP/IP.
 //! Currently, this supports only the raw SPDM messages and does not comply with
 //! the TCP transport binding.
 //!
@@ -10,19 +10,19 @@
 //! If libspdm behaves in a manor we don't expect this will be very bad,
 //! so we are trusting libspdm here.
 
-use crate::*;
+use crate::io_buffers;
+use crate::tcp_common;
 use core::ffi::c_void;
 use libspdm::spdm::{LIBSPDM_MAX_SPDM_MSG_SIZE, TransportLayer};
-use std::net::TcpListener;
+use std::net::TcpStream;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 use std::time::Duration;
-use tcp_common::TcpDeviceState;
 
 const SEND_RECEIVE_BUFFER_LEN: usize = LIBSPDM_MAX_SPDM_MSG_SIZE as usize;
 
 /// # Summary
 ///
-/// Sends message to the `tcp_client` by writing the
+/// Sends message to the `tcp_server` by writing the
 /// `message_ptr` data to the shared TCP stream.
 ///
 /// # Parameter
@@ -41,14 +41,14 @@ const SEND_RECEIVE_BUFFER_LEN: usize = LIBSPDM_MAX_SPDM_MSG_SIZE as usize;
 /// Panics if the buffers passed in are invalid or for any other point of
 /// failure.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn tcp_server_send_message(
+unsafe extern "C" fn tcp_client_send_message(
     context: *mut c_void,
     message_size: usize,
     message_ptr: *const c_void,
     timeout: u64,
 ) -> u32 {
     let state = unsafe { &mut *tcp_common::state_from_context(context) };
-    let stream = state.stream.as_mut().expect("No client connection");
+    let stream = state.stream.as_mut().expect("No server connection");
 
     let message = message_ptr as *const u8;
     let msg_buf = unsafe { from_raw_parts(message, message_size) };
@@ -73,12 +73,12 @@ unsafe extern "C" fn tcp_server_send_message(
 
 /// # Summary
 ///
-/// Receives a message from the `tcp_client` into buffer pointed to by
+/// Receives a message from the `tcp_server` into buffer pointed to by
 /// the `message_ptr`. This may block until the stream has data ready.
 ///
 /// # Parameter
 ///
-/// * `_context`: The SPDM context
+/// * `context`: The SPDM context
 /// * `message_size`: Returns the number of bytes received in this transaction
 /// * `message_ptr`: A pointer to a data buffer of a minimum size of
 ///                 `SEND_RECEIVE_BUFFER_LEN` to capture the received bytes.
@@ -93,18 +93,16 @@ unsafe extern "C" fn tcp_server_send_message(
 /// Panics if the buffers passed in are invalid or for any other point of
 /// failure.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn tcp_server_receive_message(
+unsafe extern "C" fn tcp_client_receive_message(
     context: *mut c_void,
     message_size: *mut usize,
     msg_buf_ptr: *mut *mut c_void,
     timeout: u64,
 ) -> u32 {
     let state = unsafe { &mut *tcp_common::state_from_context(context) };
-    let mut server_reset = false;
+    let stream = state.stream.as_mut().expect("No server connection");
     let message = unsafe { *msg_buf_ptr as *mut u8 };
     let msg_buf = unsafe { from_raw_parts_mut(message, SEND_RECEIVE_BUFFER_LEN) };
-
-    let stream = state.stream.as_mut().expect("No client connection");
 
     if timeout == 0 {
         stream
@@ -127,68 +125,18 @@ unsafe extern "C" fn tcp_server_receive_message(
         // 1. stream shut down correctly
         // 2. reader has reached its “end of file” and will likely no longer be
         //    able to produce bytes
-        warn!("Connection dropped to client, exiting...");
-        if !state.server_persist {
-            std::process::exit(0);
-        } else {
-            server_reset = true;
-        }
+        warn!("Connection dropped to server, exiting...");
+        std::process::exit(0);
     }
-    unsafe { *message_size = read_len };
 
-    if server_reset {
-        _ = tcp_server_listen(state);
-    }
+    unsafe { *message_size = read_len };
 
     0
 }
 
-fn tcp_server_bind(port: u16) -> Result<TcpListener, ()> {
-    let args = format!("0.0.0.0:{}", port);
-    let listener = TcpListener::bind(args).map_err(|e| {
-        error!("Failed to bind: {:?}", e);
-    })?;
-
-    Ok(listener)
-}
-
-fn tcp_server_listen(state: &mut TcpDeviceState) -> Result<(), ()> {
-    let listener = state
-        .listener
-        .as_ref()
-        .expect("TCP_LISTENER was not initialized");
-
-    if let Ok(local_addr) = listener.local_addr() {
-        info!(
-            "Listening for TCP connections on port: {}",
-            local_addr.port()
-        );
-    } else {
-        info!("Listening for TCP connections...");
-    }
-
-    for stream in listener.incoming() {
-        match stream {
-            Ok(s) => {
-                if let Ok(addr) = s.peer_addr() {
-                    info!("Connection accepted from {}", addr);
-                }
-                state.stream = Some(s);
-                break;
-            }
-            Err(e) => {
-                /* connection failed, await next */
-                warn!("Connection failed: {e:?}");
-            }
-        }
-    }
-
-    Ok(())
-}
-
 /// # Summary
 ///
-/// Registers the SPDM `context` for a `tcp_server` backend.
+/// Registers the SPDM `context` for a `tcp_client` backend.
 ///
 /// # Parameter
 ///
@@ -205,24 +153,32 @@ fn tcp_server_listen(state: &mut TcpDeviceState) -> Result<(), ()> {
 pub fn register_device(
     context: &libspdm::spdm::SpdmContext,
     port: u16,
-    server_persist: bool,
+    ip: Option<String>,
     trans: TransportLayer,
 ) -> Result<(), ()> {
-    let mut state = Box::<TcpDeviceState>::default();
+    let ip_addr = ip.ok_or(())?;
+    let ip_port = format!("{}:{}", ip_addr.clone(), port);
 
-    // Capture the listener for subsequent incoming connections if the
-    // intiial connection drops but the user has asked us to persist
-    state.listener = Some(tcp_server_bind(port)?);
-    state.server_persist = server_persist;
+    info!("Connecting to server on {ip_port}");
+    let stream = match TcpStream::connect(&ip_port) {
+        Ok(s) => s,
+        Err(e) => {
+            error!("Failed to connect to {} {}", ip_port, e);
+            return Err(());
+        }
+    };
+
+    info!("Connection success!");
+
+    let mut state = Box::<tcp_common::TcpDeviceState>::default();
+    state.stream = Some(stream);
     state.transport = Some(trans);
-
-    tcp_server_listen(&mut state)?;
 
     tcp_common::attach_state(context, state);
 
     context.register_device_io(
-        Some(tcp_server_send_message),
-        Some(tcp_server_receive_message),
+        Some(tcp_client_send_message),
+        Some(tcp_client_receive_message),
     );
 
     let spdm_msg_len = if trans == TransportLayer::Mctp {

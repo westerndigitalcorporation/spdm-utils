@@ -12,8 +12,6 @@
 
 use crate::RequestCode;
 use crate::cli_helpers;
-#[cfg(feature = "pci")]
-use crate::doe_pci_cfg::*;
 use crate::request;
 use crate::spdm::SpdmSessionInfo;
 use crate::tcg_concise_evidence_binding::check_tcg_dice_evidence_binding;
@@ -24,6 +22,8 @@ use libspdm::libspdm_rs::{
 };
 use libspdm::libspdm_status_construct;
 use libspdm::spdm::SpdmContext;
+#[cfg(feature = "pci")]
+use spdm_transports::doe_pci_cfg::*;
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
