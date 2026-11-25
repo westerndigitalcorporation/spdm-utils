@@ -9,11 +9,14 @@ use crate::libspdm_rs::*;
 use crate::spdm::LibspdmReturnStatus;
 use crate::spdm::get_local_certchain;
 #[cfg(feature = "no_std")]
+use alloc::boxed::Box;
+#[cfg(feature = "no_std")]
 use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicPtr, Ordering};
 #[cfg(not(feature = "no_std"))]
 use std::fs;
+#[cfg(not(feature = "no_std"))]
 use std::fs::OpenOptions;
 #[cfg(not(feature = "no_std"))]
 use std::path::Path;

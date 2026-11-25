@@ -39,8 +39,10 @@ macro_rules! libspdm_match_fn_prototypes {
 #[cfg(feature = "no_std")]
 use {
     alloc::alloc::{alloc, dealloc},
+    alloc::boxed::Box,
     alloc::ffi::CString,
     alloc::string::String,
+    alloc::vec,
     alloc::vec::Vec,
     core::alloc::Layout,
 };
@@ -269,8 +271,8 @@ impl fmt::Display for SpdmAlgoKeyScheduleHmacHash {
     }
 }
 
-#[cfg(not(feature = "no_std"))]
-#[derive(ValueEnum, Debug, Clone, PartialEq, Copy)]
+#[cfg_attr(not(feature = "no_std"), derive(ValueEnum))]
+#[derive(Debug, Clone, PartialEq, Copy)]
 pub enum TransportLayer {
     /// PCIe Data Object Exchange
     Doe,
@@ -280,15 +282,6 @@ pub enum TransportLayer {
     Storage,
     /// TCP/IP over networking
     Tcp,
-}
-
-#[cfg(feature = "no_std")]
-#[derive(Debug, Clone, PartialEq, Copy)]
-pub enum TransportLayer {
-    /// PCIe Data Object Exchange
-    Doe,
-    /// DMTF Management Component Transport Protocol
-    Mctp,
 }
 
 /// Contains the information used to setup the current
@@ -416,22 +409,6 @@ impl LibspdmReturnStatus {
             return true;
         }
         false
-    }
-}
-
-impl libspdm_rs::libspdm_data_parameter_t {
-    pub fn new_local(slot_id: u8) -> Self {
-        Self {
-            location: 0, // LIBSPDM_DATA_LOCATION_LOCAL
-            additional_data: [slot_id, 0, 0, 0],
-        }
-    }
-
-    pub fn new_connection(slot_id: u8) -> Self {
-        Self {
-            location: 1, // LIBSPDM_DATA_LOCATION_CONNECTION
-            additional_data: [slot_id, 0, 0, 0],
-        }
     }
 }
 
@@ -1507,11 +1484,16 @@ libspdm_match_fn_prototypes!(
 /// into the respective `slot_id`.
 ///
 /// True if certificate saved to NV successfully, otherwise, false
+#[cfg(not(feature = "no_std"))]
+type WriteCertError = std::io::Error;
+#[cfg(feature = "no_std")]
+type WriteCertError = ();
+
 fn libspdm_write_certificate_to_nvm(
     slot_id: u8,
     cert_chain: &[u8],
     cert_model: u8,
-) -> Result<(), std::io::Error> {
+) -> Result<(), WriteCertError> {
     #[cfg(feature = "no_std")]
     {
         todo!("implement: non-volatile storage");
@@ -3974,8 +3956,14 @@ mod measurement_manifest_tests {
 
     /// Lock the manifest output files, ignoring poisoning so that one
     /// panicked test does not fail the remaining tests as well.
+    ///
+    /// The manifest paths used by the code under test are relative to the
+    /// workspace root, but `cargo test` runs with the package directory as
+    /// the working directory, so move to the workspace root first.
     fn lock_manifest_files() -> std::sync::MutexGuard<'static, ()> {
-        MANIFEST_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+        let guard = MANIFEST_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).unwrap();
+        guard
     }
 
     const OUTPUT_FILES: [&str; 4] = [
