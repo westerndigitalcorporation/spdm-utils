@@ -153,7 +153,11 @@ unsafe extern "C" fn nvme_receive_message(
 /// # Panics
 ///
 /// Panics if `SEND_BUFFER/RECEIVE_BUFFER` is occupied
-pub fn register_device(context: *mut c_void, dev_path: &String, nsid: u32) -> Result<(), ()> {
+pub fn register_device(
+    context: &libspdm::spdm::SpdmContext,
+    dev_path: &String,
+    nsid: u32,
+) -> Result<(), ()> {
     if !LIBSPDM_MAX_TRANSPORT_MSG_LEN.is_multiple_of(page_size::get()) {
         error!("Requested SEND/RECV buffer size is not target page size aligned");
         return Err(());
@@ -167,18 +171,12 @@ pub fn register_device(context: *mut c_void, dev_path: &String, nsid: u32) -> Re
     let dev = NvmeDev::new(dev_path, nsid, OFlag::O_EXCL | OFlag::O_RDWR)
         .expect("Failed to establish a connection to the NVMe Controller");
     *NVME_DEV.lock().unwrap() = Some(dev);
-    unsafe {
-        libspdm_register_device_io_func(
-            context,
-            Some(nvme_send_message),
-            Some(nvme_receive_message),
-        );
-        io_buffers::libspdm_setup_io_buffers(
-            context,
-            LIBSPDM_MAX_TRANSPORT_MSG_LEN,
-            LIBSPDM_MAX_TRANSPORT_MSG_LEN,
-        )?;
-    }
+    context.register_device_io(Some(nvme_send_message), Some(nvme_receive_message));
+    io_buffers::libspdm_setup_io_buffers(
+        context,
+        LIBSPDM_MAX_TRANSPORT_MSG_LEN,
+        LIBSPDM_MAX_TRANSPORT_MSG_LEN,
+    )?;
 
     Ok(())
 }

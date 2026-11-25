@@ -204,23 +204,26 @@ unsafe extern "C" fn doe_pci_cfg_receive_message(
 /// # Panics
 ///
 /// Panics if `SEND_BUFFER/RECEIVE_BUFFER` is occupied
-pub fn register_device(context: *mut c_void, pcie_vid: u16, pcie_devid: u16) -> Result<(), ()> {
-    unsafe {
+pub fn register_device(
+    context: &libspdm::spdm::SpdmContext,
+    pcie_vid: u16,
+    pcie_devid: u16,
+) -> Result<(), ()> {
+    {
         let mut pcie_ids = PCIE_IDENTIFIERS.lock().unwrap();
         pcie_ids.vid = pcie_vid;
         pcie_ids.devid = pcie_devid;
-
-        libspdm_register_device_io_func(
-            context,
-            Some(doe_pci_cfg_send_message),
-            Some(doe_pci_cfg_receive_message),
-        );
-        io_buffers::libspdm_setup_io_buffers(
-            context,
-            SEND_RECEIVE_BUFFER_LEN,
-            SEND_RECEIVE_BUFFER_LEN,
-        )?;
     }
+
+    context.register_device_io(
+        Some(doe_pci_cfg_send_message),
+        Some(doe_pci_cfg_receive_message),
+    );
+    io_buffers::libspdm_setup_io_buffers(
+        context,
+        SEND_RECEIVE_BUFFER_LEN,
+        SEND_RECEIVE_BUFFER_LEN,
+    )?;
 
     Ok(())
 }
@@ -324,6 +327,27 @@ pub fn get_doe_supported_devs() -> Option<Vec<PcieDevInfo>> {
         return None;
     }
     Some(doe_supported_dev)
+}
+
+/// # Summary
+///
+/// Probe that the PCIe device `[vid:dev_id]` exists and supports the
+/// DOE capability.
+///
+/// # Parameter
+///
+/// * `vid`: PCIe Vendor ID
+/// * `dev_id`: PCIe device ID
+///
+/// # Returns
+///
+/// * Ok(()): If the device exists and DOE is supported
+/// * Err(()): On device not found or when DOE is unsupported
+pub fn probe_doe_pci_dev(vid: u16, dev_id: u16) -> Result<(), ()> {
+    // In an error case, `get_pcie_dev` will clean up
+    let (pacc, _, _) = get_pcie_dev(vid, dev_id)?;
+    unsafe { pci_cleanup(pacc) };
+    Ok(())
 }
 
 /// # Summary

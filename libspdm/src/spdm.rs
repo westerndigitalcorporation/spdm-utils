@@ -67,9 +67,10 @@ mod algos;
 pub use algos::*;
 mod context;
 pub use context::*;
-mod requester;
-pub use requester::*;
+// The requester module only contains `impl SpdmContext` blocks, so there
+// is nothing to re-export.
 mod measurements;
+mod requester;
 pub use measurements::*;
 mod signing;
 pub use signing::*;

@@ -6,11 +6,9 @@ use core::ffi::c_void;
 use libmctp::mctp_traits::SMBusMCTPRequestResponse;
 use libmctp::smbus::MCTPSMBusContext;
 use libmctp::vendor_packets::VendorIDFormat;
-use libspdm::libspdm_rs;
-use libspdm::spdm::{LibspdmReturnStatus, TransportLayer};
+use libspdm::spdm::{SpdmContext, TransportLayer};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::ptr;
 
 /// TCP Data Section header length (DSP0287)
 const SPDM_TCP_HEADER_LEN: usize = 4;
@@ -80,24 +78,8 @@ pub struct TcpDeviceState {
 /// # Panics
 ///
 /// Panics if the state could not be attached to the SPDM context.
-pub fn attach_state(context: *mut c_void, state: Box<TcpDeviceState>) {
-    let parameter = libspdm_rs::libspdm_data_parameter_t::new_local(0);
-    let state_ptr = Box::into_raw(state) as *mut c_void;
-
-    let ret = unsafe {
-        libspdm_rs::libspdm_set_data(
-            context,
-            libspdm_rs::libspdm_data_type_t_LIBSPDM_DATA_APP_CONTEXT_DATA,
-            &parameter as *const libspdm_rs::libspdm_data_parameter_t,
-            &state_ptr as *const *mut c_void as *const c_void,
-            core::mem::size_of::<*mut c_void>(),
-        )
-    };
-
-    assert!(
-        !LibspdmReturnStatus::libspdm_status_is_error(ret),
-        "Failed to attach TCP device state to the SPDM context"
-    );
+pub fn attach_state(context: &SpdmContext, state: Box<TcpDeviceState>) {
+    context.attach_app_state(state);
 }
 
 /// # Summary
@@ -117,27 +99,13 @@ pub fn attach_state(context: *mut c_void, state: Box<TcpDeviceState>) {
 ///
 /// Panics if no `TcpDeviceState` is attached to the SPDM context.
 pub fn state_from_context(context: *mut c_void) -> *mut TcpDeviceState {
-    let parameter = libspdm_rs::libspdm_data_parameter_t::new_local(0);
-    let mut state_ptr: *mut c_void = ptr::null_mut();
-    let mut data_size = core::mem::size_of::<*mut c_void>();
+    let context = unsafe { SpdmContext::borrowed(context) };
 
-    let ret = unsafe {
-        libspdm_rs::libspdm_get_data(
-            context,
-            libspdm_rs::libspdm_data_type_t_LIBSPDM_DATA_APP_CONTEXT_DATA,
-            &parameter as *const libspdm_rs::libspdm_data_parameter_t,
-            &mut state_ptr as *mut *mut c_void as *mut c_void,
-            &mut data_size,
-        )
-    };
-
-    assert!(
-        !LibspdmReturnStatus::libspdm_status_is_error(ret),
-        "Failed to get TCP device state from the SPDM context"
-    );
-    assert!(!state_ptr.is_null(), "No TCP device state in SPDM context");
-
-    state_ptr as *mut TcpDeviceState
+    unsafe {
+        context
+            .app_state_mut::<TcpDeviceState>()
+            .expect("No TCP device state in SPDM context") as *mut TcpDeviceState
+    }
 }
 
 /// # Summary

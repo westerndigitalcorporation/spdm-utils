@@ -7,6 +7,7 @@
 use crate::libspdm_rs;
 use crate::libspdm_rs::*;
 use crate::spdm::LibspdmReturnStatus;
+use crate::spdm::SpdmContext;
 use crate::spdm::get_local_certchain;
 #[cfg(feature = "no_std")]
 use alloc::boxed::Box;
@@ -62,7 +63,7 @@ pub enum CertModel {
 /// Panics on unsupported/invalid `slot_id`
 /// Panics on invalid `context`
 pub fn setup_capabilities(
-    context: *mut c_void,
+    context: &SpdmContext,
     slot_id: u8,
     spdm_ver: Option<&Vec<u16>>,
     asym_algo: u32,
@@ -71,6 +72,8 @@ pub fn setup_capabilities(
     cert_mode: CertModel,
     heartbeat_period: u8,
 ) -> Result<(), ()> {
+    let context = context.as_ptr();
+
     assert!(slot_id < 8);
     unsafe {
         let parameter = libspdm_data_parameter_t::new_local(slot_id);
@@ -413,6 +416,23 @@ fn pqc_bank_dir(pqc_asym_algo: u32) -> &'static str {
 /// `Ok(())` on success, `Err(())` otherwise.
 #[cfg(not(feature = "no_std"))]
 pub fn setup_pqc_cert_bank(
+    context: &SpdmContext,
+    slot_id: u8,
+    pqc_asym_algo: u32,
+    hash_algo: u32,
+    cert_mode: CertModel,
+) -> Result<(), ()> {
+    setup_pqc_cert_bank_raw(
+        context.as_ptr(),
+        slot_id,
+        pqc_asym_algo,
+        hash_algo,
+        cert_mode,
+    )
+}
+
+#[cfg(not(feature = "no_std"))]
+fn setup_pqc_cert_bank_raw(
     context: *mut c_void,
     slot_id: u8,
     pqc_asym_algo: u32,
@@ -481,6 +501,14 @@ pub fn setup_pqc_cert_bank(
 ///
 /// Ok(()) if the slot mask was set, Err(()), otherwise.
 pub fn set_supported_slots_mask(
+    slots_supported: u8,
+    spdm_ver: &Vec<u16>,
+    context: &SpdmContext,
+) -> Result<(), ()> {
+    set_supported_slots_mask_raw(slots_supported, spdm_ver, context.as_ptr())
+}
+
+fn set_supported_slots_mask_raw(
     slots_supported: u8,
     spdm_ver: &Vec<u16>,
     context: *mut c_void,
@@ -637,19 +665,19 @@ pub unsafe extern "C" fn device_connection_state_callback(
             .open(path)
             .is_ok()
         {
-            setup_pqc_cert_bank(spdm_context, slot_id, pqc_asym_algo, hash_algo, cert_mode)
+            setup_pqc_cert_bank_raw(spdm_context, slot_id, pqc_asym_algo, hash_algo, cert_mode)
                 .unwrap();
             num_provisioned_slots += 1;
         }
     }
 
-    setup_pqc_cert_bank(spdm_context, 0, pqc_asym_algo, hash_algo, cert_mode).unwrap();
+    setup_pqc_cert_bank_raw(spdm_context, 0, pqc_asym_algo, hash_algo, cert_mode).unwrap();
     num_provisioned_slots += 1;
 
     let mut spdm_ver = Vec::new();
     spdm_ver.push(spdm_version);
 
-    set_supported_slots_mask(num_provisioned_slots, &spdm_ver, spdm_context)
+    set_supported_slots_mask_raw(num_provisioned_slots, &spdm_ver, spdm_context)
         .map_err(|_| {
             error!("failed to set supported slot mask");
         })
@@ -666,13 +694,13 @@ pub unsafe extern "C" fn device_connection_state_callback(
 /// * `context`   - The SPDM context.
 /// * `cert_mode` - Certificate chain model (alias or device).
 #[cfg(not(feature = "no_std"))]
-pub fn register_algs_negotiated_callback(context: *mut c_void, cert_mode: CertModel) {
+pub fn register_algs_negotiated_callback(context: &SpdmContext, cert_mode: CertModel) {
     if let Err(e) = PQC_CERT_MODE.set(cert_mode) {
         error!("Unable to set the PQC certificate mode {e:?}");
     }
     unsafe {
         libspdm_register_connection_state_callback_func(
-            context,
+            context.as_ptr(),
             Some(device_connection_state_callback),
         );
     }
@@ -790,7 +818,8 @@ unsafe extern "C" fn encap_flow_handler(
 /// # Parameter
 ///
 /// * `cntx_ptr`: The SPDM context
-pub fn register_encap_flow_handler(cntx_ptr: *mut c_void) {
+pub fn register_encap_flow_handler(cntx: &SpdmContext) {
+    let cntx_ptr = cntx.as_ptr();
     if ENCAP_CERT_CHAIN.load(Ordering::Relaxed).is_null() {
         let chain = alloc::boxed::Box::leak(
             alloc::vec![0; SPDM_MAX_CERTIFICATE_CHAIN_SIZE as usize].into_boxed_slice(),
@@ -815,7 +844,8 @@ pub fn register_encap_flow_handler(cntx_ptr: *mut c_void) {
 /// # Returns
 ///
 /// This function does not return.
-pub fn response_loop(cntx_ptr: *mut c_void) -> ! {
+pub fn response_loop(cntx: &SpdmContext) -> ! {
+    let cntx_ptr = cntx.as_ptr();
     info!("Running in a response loop");
 
     loop {

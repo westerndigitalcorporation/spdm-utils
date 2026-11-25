@@ -810,20 +810,15 @@ unsafe extern "C" fn scsi_receive_message(
 /// # Panics
 ///
 /// Panics if `SEND_BUFFER/RECEIVE_BUFFER` is occupied
-pub fn register_device(context: *mut c_void, dev_path: &String) -> Result<(), ()> {
-    unsafe {
-        *SCSI_DEV.lock().unwrap() = Some(BlkDev::new(dev_path, OFlag::O_RDWR).unwrap());
-        libspdm_register_device_io_func(
-            context,
-            Some(scsi_send_message),
-            Some(scsi_receive_message),
-        );
-        io_buffers::libspdm_setup_io_buffers(
-            context,
-            SEND_RECEIVE_BUFFER_LEN,
-            SEND_RECEIVE_BUFFER_LEN,
-        )?;
-    }
+pub fn register_device(context: &libspdm::spdm::SpdmContext, dev_path: &String) -> Result<(), ()> {
+    *SCSI_DEV.lock().unwrap() = Some(BlkDev::new(dev_path, OFlag::O_RDWR).unwrap());
+
+    context.register_device_io(Some(scsi_send_message), Some(scsi_receive_message));
+    io_buffers::libspdm_setup_io_buffers(
+        context,
+        SEND_RECEIVE_BUFFER_LEN,
+        SEND_RECEIVE_BUFFER_LEN,
+    )?;
 
     Ok(())
 }

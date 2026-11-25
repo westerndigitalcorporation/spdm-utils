@@ -752,7 +752,7 @@ async fn main() -> Result<(), ()> {
     let cli = Args::parse();
     let mut trans_proto = cli.spdm_transport_protocol;
 
-    let cntx_ptr = spdm::initialise_spdm_context();
+    let mut cntx = spdm::SpdmContext::new();
 
     let mut count = 0;
 
@@ -820,10 +820,10 @@ async fn main() -> Result<(), ()> {
 
     if cli.tcp_server {
         info!("TCP Server: transport: {:?}", trans_proto.as_ref().unwrap());
-        tcp_server::register_device(cntx_ptr, cli.port, cli.server_persist, trans_proto.unwrap())?;
+        tcp_server::register_device(&cntx, cli.port, cli.server_persist, trans_proto.unwrap())?;
     } else if cli.tcp_client {
         info!("TCP Client: transport: {:?}", trans_proto.as_ref().unwrap());
-        tcp_client::register_device(cntx_ptr, cli.port, cli.ip, trans_proto.unwrap())?;
+        tcp_client::register_device(&cntx, cli.port, cli.ip, trans_proto.unwrap())?;
     } else if cli.usb_i2c {
         if let Some(proto) = trans_proto
             && proto != spdm::TransportLayer::Mctp
@@ -831,7 +831,7 @@ async fn main() -> Result<(), ()> {
             error!("Only MCTP supported over USB I2C");
             return Err(());
         }
-        usb_i2c::register_device(cntx_ptr, cli.usb_i2c_dev, cli.usb_i2c_baud)?;
+        usb_i2c::register_device(&cntx, cli.usb_i2c_dev, cli.usb_i2c_baud)?;
     } else if cli.qemu_server {
         if let Commands::Request { .. } = cli.command {
             error!("QEMU Server does not support running an SPDM requester");
@@ -839,38 +839,33 @@ async fn main() -> Result<(), ()> {
         }
         if let Some(proto) = trans_proto {
             info!("Using {:?} transport for QEMU", proto);
-            qemu_server::register_device(cntx_ptr, cli.qemu_port, proto)?;
+            qemu_server::register_device(&cntx, cli.qemu_port, proto)?;
         } else {
-            qemu_server::register_device(cntx_ptr, cli.qemu_port, spdm::TransportLayer::Doe)?;
+            qemu_server::register_device(&cntx, cli.qemu_port, spdm::TransportLayer::Doe)?;
         }
     } else {
         #[cfg(feature = "pci")]
         if cli.doe_pci_cfg {
-            unsafe {
-                let (vid, dev_id) = if cli.pcie_vid.is_empty() && cli.pcie_devid.is_empty() {
-                    // Try to detect and list devices with DoE support.
-                    let doe_support_devs = doe_pci_cfg::get_doe_supported_devs();
-                    if doe_support_devs.is_none() {
-                        error!("No DoE supported PCIe devices found");
-                        return Err(());
-                    }
-                    let doe_support_devs = doe_support_devs.unwrap();
-                    let selected_dev_index =
-                        cli_helpers::pcie_devices_user_select(&doe_support_devs)?;
-                    (
-                        doe_support_devs[selected_dev_index].vendor_id,
-                        doe_support_devs[selected_dev_index].device_id,
-                    )
-                } else {
-                    let (vid, dev_id) =
-                        cli_helpers::parse_pcie_identifiers(cli.pcie_vid, cli.pcie_devid)?;
-                    // In an error case, `get_pcie_dev` will clean up
-                    let (pacc, _, _) = doe_pci_cfg::get_pcie_dev(vid, dev_id)?;
-                    pci_cleanup(pacc);
-                    (vid, dev_id)
-                };
-                doe_pci_cfg::register_device(cntx_ptr, vid, dev_id)?;
-            }
+            let (vid, dev_id) = if cli.pcie_vid.is_empty() && cli.pcie_devid.is_empty() {
+                // Try to detect and list devices with DoE support.
+                let doe_support_devs = doe_pci_cfg::get_doe_supported_devs();
+                if doe_support_devs.is_none() {
+                    error!("No DoE supported PCIe devices found");
+                    return Err(());
+                }
+                let doe_support_devs = doe_support_devs.unwrap();
+                let selected_dev_index = cli_helpers::pcie_devices_user_select(&doe_support_devs)?;
+                (
+                    doe_support_devs[selected_dev_index].vendor_id,
+                    doe_support_devs[selected_dev_index].device_id,
+                )
+            } else {
+                let (vid, dev_id) =
+                    cli_helpers::parse_pcie_identifiers(cli.pcie_vid, cli.pcie_devid)?;
+                doe_pci_cfg::probe_doe_pci_dev(vid, dev_id)?;
+                (vid, dev_id)
+            };
+            doe_pci_cfg::register_device(&cntx, vid, dev_id)?;
         }
 
         #[cfg(feature = "nvme")]
@@ -881,7 +876,7 @@ async fn main() -> Result<(), ()> {
                 }
                 return Err(());
             }
-            nvme::register_device(cntx_ptr, &cli.blk_dev_path.clone().unwrap(), cli.nsid).unwrap();
+            nvme::register_device(&cntx, &cli.blk_dev_path.clone().unwrap(), cli.nsid).unwrap();
         }
 
         #[cfg(feature = "scsi")]
@@ -893,7 +888,7 @@ async fn main() -> Result<(), ()> {
                 }
                 return Err(());
             }
-            scsi::register_device(cntx_ptr, &cli.blk_dev_path.clone().unwrap())?;
+            scsi::register_device(&cntx, &cli.blk_dev_path.clone().unwrap())?;
         }
 
         #[cfg(not(any(feature = "nvme", feature = "pci", feature = "scsi")))]
@@ -903,12 +898,11 @@ async fn main() -> Result<(), ()> {
         }
     }
 
-    unsafe {
+    {
         if let Some(proto) = trans_proto {
-            spdm::setup_transport_layer(cntx_ptr, proto, spdm::LIBSPDM_MAX_SPDM_MSG_SIZE)?;
+            cntx.setup_transport_layer(proto, spdm::LIBSPDM_MAX_SPDM_MSG_SIZE)?;
         } else if cli.usb_i2c {
-            spdm::setup_transport_layer(
-                cntx_ptr,
+            cntx.setup_transport_layer(
                 spdm::TransportLayer::Mctp,
                 spdm::LIBSPDM_MAX_SPDM_MSG_SIZE,
             )?;
@@ -919,8 +913,7 @@ async fn main() -> Result<(), ()> {
             #[cfg(feature = "nvme")]
             if cli.nvme {
                 trans_set = true;
-                spdm::setup_transport_layer(
-                    cntx_ptr,
+                cntx.setup_transport_layer(
                     spdm::TransportLayer::Storage,
                     spdm::LIBSPDM_MAX_SPDM_MSG_SIZE,
                 )?;
@@ -929,8 +922,7 @@ async fn main() -> Result<(), ()> {
             #[cfg(feature = "scsi")]
             if cli.scsi {
                 trans_set = true;
-                spdm::setup_transport_layer(
-                    cntx_ptr,
+                cntx.setup_transport_layer(
                     spdm::TransportLayer::Storage,
                     spdm::LIBSPDM_MAX_SPDM_MSG_SIZE,
                 )?;
@@ -939,8 +931,7 @@ async fn main() -> Result<(), ()> {
             #[cfg(feature = "pci")]
             if cli.doe_pci_cfg {
                 trans_set = true;
-                spdm::setup_transport_layer(
-                    cntx_ptr,
+                cntx.setup_transport_layer(
                     spdm::TransportLayer::Doe,
                     spdm::LIBSPDM_MAX_SPDM_MSG_SIZE,
                 )?;
@@ -949,8 +940,7 @@ async fn main() -> Result<(), ()> {
             // If we are QEMU response server, we could be here
             if trans_set == false {
                 warn!("Transport unspecified, defaulting to PCIe Data Object Exchange");
-                spdm::setup_transport_layer(
-                    cntx_ptr,
+                cntx.setup_transport_layer(
                     spdm::TransportLayer::Doe,
                     spdm::LIBSPDM_MAX_SPDM_MSG_SIZE,
                 )?;
@@ -972,7 +962,7 @@ async fn main() -> Result<(), ()> {
             use_psk_exchange,
         } => {
             request::setup_capabilities(
-                cntx_ptr,
+                &cntx,
                 slot_id,
                 cli_helpers::parse_asym_algos(asym_algos)?,
                 cli_helpers::parse_pqc_asym_algos(pqc_asym_algo)?,
@@ -992,12 +982,12 @@ async fn main() -> Result<(), ()> {
                     heartbeat_period: 0,
                 }
             } else {
-                unsafe {
-                    spdm::initialise_connection(cntx_ptr, slot_id).map_err(|e| {
+                {
+                    cntx.initialise_connection(slot_id).map_err(|e| {
                         error!("Failed to initialise an SPDM connection: 0x{:x}", e);
                     })?;
-                    request::update_certificate_chain(cntx_ptr);
-                    spdm::start_session(cntx_ptr, slot_id, use_psk_exchange).map_err(|e| {
+                    request::update_certificate_chain(&cntx);
+                    cntx.start_session(slot_id, use_psk_exchange).map_err(|e| {
                         error!("Failed to start session: 0x{:x}", e);
                     })?
                 }
@@ -1005,16 +995,14 @@ async fn main() -> Result<(), ()> {
 
             // Print out the negotiated algorithms
             if !cli.no_session {
-                unsafe {
-                    spdm::get_negotiated_algos(cntx_ptr, slot_id).map_err(|e| {
-                        error!("Failed to negotiate algorithms: 0x{:x}", e);
-                    })?
-                }
+                cntx.get_negotiated_algos(slot_id).map_err(|e| {
+                    error!("Failed to negotiate algorithms: 0x{:x}", e);
+                })?
             };
 
             // If both sides support MUT_AUTH + ENCAP, send GET_ENCAPSULATED_REQUEST
             if !cli.no_session {
-                request::try_encapsulated_mut_auth(cntx_ptr, &session_info).map_err(|e| {
+                request::try_encapsulated_mut_auth(&cntx, &session_info).map_err(|e| {
                     error!("Encapsulated mutual authentication failed: 0x{:x}", e);
                 })?;
             }
@@ -1022,7 +1010,7 @@ async fn main() -> Result<(), ()> {
             // Process one or more requests specified
             for req in requests {
                 request::prepare_request(
-                    cntx_ptr,
+                    &cntx,
                     req.clone(),
                     cert_slot_id,
                     cert_path.clone(),
@@ -1079,7 +1067,7 @@ async fn main() -> Result<(), ()> {
                     .is_ok()
                 {
                     responder::setup_capabilities(
-                        cntx_ptr,
+                        &cntx,
                         slot_id,
                         None,
                         SPDM_ALGORITHMS_BASE_ASYM_ALGO_TPM_ALG_ECDSA_ECC_NIST_P384,
@@ -1093,7 +1081,7 @@ async fn main() -> Result<(), ()> {
             }
 
             responder::setup_capabilities(
-                cntx_ptr,
+                &cntx,
                 0,
                 Some(&spdm_ver),
                 SPDM_ALGORITHMS_BASE_ASYM_ALGO_TPM_ALG_ECDSA_ECC_NIST_P384,
@@ -1104,18 +1092,19 @@ async fn main() -> Result<(), ()> {
             )?;
             num_provisioned_slots += 1;
 
-            responder::set_supported_slots_mask(num_provisioned_slots, &spdm_ver, cntx_ptr)
-                .map_err(|_| {
+            responder::set_supported_slots_mask(num_provisioned_slots, &spdm_ver, &cntx).map_err(
+                |_| {
                     error!("failed to set supported slot mask");
-                })?;
+                },
+            )?;
 
             if certificate_model == "alias" {
-                responder::register_algs_negotiated_callback(cntx_ptr, CertModel::Alias);
+                responder::register_algs_negotiated_callback(&cntx, CertModel::Alias);
             } else {
-                responder::register_algs_negotiated_callback(cntx_ptr, CertModel::Device);
+                responder::register_algs_negotiated_callback(&cntx, CertModel::Device);
             }
 
-            responder::register_encap_flow_handler(cntx_ptr);
+            responder::register_encap_flow_handler(&cntx);
 
             // We need to make sure the hashes are generated before starting the
             // response loop
@@ -1128,15 +1117,15 @@ async fn main() -> Result<(), ()> {
                 }
             }
 
-            responder::response_loop(cntx_ptr);
+            responder::response_loop(&cntx);
         }
         Commands::Tests => {
             if cli.tcp_server || cli.tcp_client {
-                test_suite::start_tests(cntx_ptr, test_suite::TestBackend::SocketBackend);
+                test_suite::start_tests(&cntx, test_suite::TestBackend::SocketBackend);
             } else {
                 #[cfg(feature = "pci")]
                 if cli.doe_pci_cfg {
-                    test_suite::start_tests(cntx_ptr, test_suite::TestBackend::DoeBackend);
+                    test_suite::start_tests(&cntx, test_suite::TestBackend::DoeBackend);
                 }
 
                 #[cfg(not(feature = "pci"))]
@@ -1147,7 +1136,7 @@ async fn main() -> Result<(), ()> {
             }
         }
     }
-    unsafe { io_buffers::libspdm_drop_io_buffers() }
+    io_buffers::drop_io_buffers();
     Ok(())
 }
 

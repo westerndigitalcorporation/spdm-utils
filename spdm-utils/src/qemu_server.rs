@@ -10,6 +10,7 @@ use crate::io_buffers;
 use crate::spdm::TransportLayer;
 use crate::*;
 use libspdm::spdm::LIBSPDM_MAX_SPDM_MSG_SIZE;
+use libspdm::spdm::SpdmContext;
 use once_cell::sync::Lazy;
 use std::ffi::c_void;
 use std::io::{Read, Write};
@@ -1173,7 +1174,7 @@ unsafe extern "C" fn qemu_receive_message_storage(
 ///
 /// Ok(()) on success
 pub fn register_device(
-    context: *mut c_void,
+    context: &SpdmContext,
     port: u16,
     transport: TransportLayer,
 ) -> Result<(), ()> {
@@ -1209,37 +1210,30 @@ pub fn register_device(
         }
     }
 
-    unsafe {
-        match transport {
-            TransportLayer::Doe => {
-                libspdm_register_device_io_func(
-                    context,
-                    Some(qemu_send_message_doe),
-                    Some(qemu_receive_message_doe),
-                );
-            }
-            TransportLayer::Mctp => {
-                libspdm_register_device_io_func(
-                    context,
-                    Some(qemu_send_message_mctp),
-                    Some(qemu_receive_message_mctp),
-                );
-            }
-            TransportLayer::Storage => {
-                libspdm_register_device_io_func(
-                    context,
-                    Some(qemu_send_message_storage),
-                    Some(qemu_receive_message_storage),
-                );
-            }
-            _ => unreachable!(),
+    match transport {
+        TransportLayer::Doe => {
+            context.register_device_io(Some(qemu_send_message_doe), Some(qemu_receive_message_doe));
         }
-        io_buffers::libspdm_setup_io_buffers(
-            context,
-            SEND_RECEIVE_BUFFER_LEN,
-            SEND_RECEIVE_BUFFER_LEN,
-        )?;
+        TransportLayer::Mctp => {
+            context.register_device_io(
+                Some(qemu_send_message_mctp),
+                Some(qemu_receive_message_mctp),
+            );
+        }
+        TransportLayer::Storage => {
+            context.register_device_io(
+                Some(qemu_send_message_storage),
+                Some(qemu_receive_message_storage),
+            );
+        }
+        _ => unreachable!(),
     }
+
+    io_buffers::libspdm_setup_io_buffers(
+        context,
+        SEND_RECEIVE_BUFFER_LEN,
+        SEND_RECEIVE_BUFFER_LEN,
+    )?;
 
     Ok(())
 }

@@ -11,7 +11,7 @@ static SEND_BUFFER: Lazy<Mutex<IoBuffer>> = Lazy::new(|| Mutex::new(None));
 static RECEIVE_BUFFER: Lazy<Mutex<IoBuffer>> = Lazy::new(|| Mutex::new(None));
 
 pub fn libspdm_setup_io_buffers(
-    context: *mut c_void,
+    context: &libspdm::spdm::SpdmContext,
     send_recv_len: usize,
     libsdpm_buff_len: usize,
 ) -> Result<(), ()> {
@@ -39,17 +39,14 @@ pub fn libspdm_setup_io_buffers(
     *(SEND_BUFFER.lock().unwrap()) = Some((buffer_send.0, buffer_send.1));
     *(RECEIVE_BUFFER.lock().unwrap()) = Some((buffer_recv.0, buffer_recv.1));
 
-    unsafe {
-        libspdm::libspdm_rs::libspdm_register_device_buffer_func(
-            context,
-            libsdpm_buff_len as u32,
-            libsdpm_buff_len as u32,
-            Some(acquire_sender_buffer),
-            Some(release_sender_buffer),
-            Some(acquire_receiver_buffer),
-            Some(release_receiver_buffer),
-        )
-    };
+    context.register_device_buffer(
+        libsdpm_buff_len as u32,
+        libsdpm_buff_len as u32,
+        Some(acquire_sender_buffer),
+        Some(release_sender_buffer),
+        Some(acquire_receiver_buffer),
+        Some(release_receiver_buffer),
+    );
 
     Ok(())
 }
@@ -125,7 +122,7 @@ pub unsafe extern "C" fn release_sender_buffer(_context: *mut c_void, _msg_buf_p
 ///
 /// Drop the IO buffers out of scope, this should release the underlying
 /// memory.
-pub unsafe fn libspdm_drop_io_buffers() {
+pub fn drop_io_buffers() {
     let free = |buf: &mut IoBuffer, err: &str| {
         if let Some(mut mem) = buf.take() {
             let ptr = mem.0.as_mut_ptr();
