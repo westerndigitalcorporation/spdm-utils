@@ -8,13 +8,8 @@
 //! This is generally run on the Linux host machine to communicate
 //! with a DOE device.
 //!
-//! SAFETY: This file includes a lot of unsafe Rust.
-//! If libspdm behaves in a manor we don't expect this will be very bad,
-//! so we are trusting libspdm here.
-//!
 
 use crate::io_buffers;
-use crate::raw::*;
 use core::ffi::c_void;
 use libspdm::libspdm_rs::*;
 use libspdm::libspdm_status_construct;
@@ -24,6 +19,209 @@ use std::fmt;
 use std::process::Command;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 use std::sync::Mutex;
+
+/// A safe wrapper around the libpci library types used by the PCIe DOE
+/// backend.
+mod pci {
+    use crate::raw::*;
+    use crate::raw::{pci_access, pci_dev};
+
+    /// Handle to the libpci library state.
+    ///
+    /// Drop cleans up the libpci state.
+    pub struct PciAccess {
+        ptr: *mut pci_access,
+    }
+
+    /// Wrapper for a libpci `pci_dev` structure.
+    ///
+    /// The device is owned by libpci and remains valid while the
+    /// [`PciAccess`] it was found through is alive.
+    #[derive(Clone, Copy)]
+    pub struct PciDev<'a> {
+        _access: &'a PciAccess,
+        ptr: *mut pci_dev,
+    }
+
+    /// A PCI (extended) capability list entry.
+    pub struct PciCap {
+        /// The capability ID
+        pub id: u16,
+        /// The offset of the capability in the configuration space
+        pub addr: u32,
+    }
+
+    impl PciAccess {
+        /// Allocate and initialise the libpci access structure and scan
+        /// the bus.
+        ///
+        /// Returns None if the access structure could not be allocated.
+        pub fn new() -> Option<Self> {
+            let ptr = unsafe { pci_alloc() };
+            if ptr.is_null() {
+                return None;
+            }
+            unsafe {
+                pci_init(ptr);
+                pci_scan_bus(ptr);
+            }
+            Some(PciAccess { ptr })
+        }
+
+        /// Find the device (`vid`, `dev_id`) and the offset of its DOE
+        /// extended capability.
+        ///
+        /// # Errors
+        ///
+        /// `Err(())` on device not found, or if the device has no DOE
+        /// capability.
+        pub fn find_doe_device(&mut self, vid: u16, dev_id: u16) -> Result<(PciDev<'_>, i32), ()> {
+            let dev = self
+                .devices()
+                .find(|d| d.vendor_id() == vid && d.device_id() == dev_id);
+
+            match dev {
+                Some(dev) => {
+                    if let Some(doe_offset) = dev.doe_offset() {
+                        Ok((dev, doe_offset))
+                    } else {
+                        error!("DOE not found in the extended capability list");
+                        Err(())
+                    }
+                }
+                None => {
+                    error!("Device [VID: {} | DevID: {}] not found!", vid, dev_id);
+                    Err(())
+                }
+            }
+        }
+
+        /// An iterator over the devices on the PCIe bus.
+        pub fn devices(&self) -> DeviceIter<'_> {
+            // SAFETY: self.ptr is a valid pci_access allocated by pci_alloc
+            // and is valid until we are dropped. `devices` borrowed from it
+            // is a null-terminated linked list owned by libpci.
+            let next = unsafe { (*self.ptr).devices };
+            DeviceIter {
+                access: self,
+                next,
+                fill: (PCI_FILL_IDENT | PCI_FILL_BASES | PCI_FILL_CLASS | PCI_FILL_EXT_CAPS) as i32,
+            }
+        }
+    }
+
+    impl Drop for PciAccess {
+        fn drop(&mut self) {
+            // SAFETY: ptr was allocated by pci_alloc in new() and is only
+            // cleaned up once, here.
+            unsafe { pci_cleanup(self.ptr) }
+        }
+    }
+
+    impl PciDev<'_> {
+        /// The device's vendor ID
+        pub fn vendor_id(&self) -> u16 {
+            // SAFETY: the device pointer is owned by the alive PciAccess
+            // and was filled by fill_info in the DeviceIter.
+            unsafe { (*self.ptr).vendor_id }
+        }
+
+        /// The device ID
+        pub fn device_id(&self) -> u16 {
+            // SAFETY: the device pointer is owned by the alive PciAccess
+            // and was filled by fill_info in the DeviceIter.
+            unsafe { (*self.ptr).device_id }
+        }
+
+        /// Read a config space dword at `addr`.
+        pub fn read_long(&self, addr: i32) -> u32 {
+            // SAFETY: the device pointer is valid for the lifetime of the
+            // PciAccess; addr is a valid config space offset.
+            unsafe { pci_read_long(self.ptr, addr) }
+        }
+
+        /// Write `val` to a config space dword at `addr`.
+        pub fn write_long(&self, addr: i32, val: u32) {
+            // SAFETY: the device pointer is valid for the lifetime of the
+            // PciAccess; addr is a valid config space offset.
+            unsafe {
+                pci_write_long(self.ptr, addr, val);
+            }
+        }
+
+        /// An iterator over the device's (extended) capability list.
+        pub fn capabilities(&self) -> CapIter<'_> {
+            // SAFETY: the device pointer is valid and capabilities were
+            // filled by fill_info in the DeviceIter.
+            let next = unsafe { (*self.ptr).first_cap };
+            CapIter { _dev: self, next }
+        }
+
+        /// The offset of the DOE extended capability, if the device
+        /// supports DOE.
+        pub fn doe_offset(&self) -> Option<i32> {
+            self.capabilities()
+                .find(|cap| cap.id == 0x2E)
+                .map(|cap| cap.addr as i32)
+        }
+    }
+
+    /// Iterator over the devices on the bus
+    pub struct DeviceIter<'a> {
+        access: &'a PciAccess,
+        next: *mut pci_dev,
+        fill: i32,
+    }
+
+    impl<'a> Iterator for DeviceIter<'a> {
+        type Item = PciDev<'a>;
+
+        fn next(&mut self) -> Option<PciDev<'a>> {
+            if self.next.is_null() {
+                return None;
+            }
+            // SAFETY: self.next is a valid entry of the null-terminated
+            // device linked list owned by the PciAccess.
+            unsafe {
+                pci_fill_info(self.next, self.fill);
+            }
+            let dev = PciDev {
+                _access: self.access,
+                ptr: self.next,
+            };
+            // SAFETY: same as above, `next` is the successor in libpci's
+            // internal device list.
+            self.next = unsafe { (*self.next).next };
+            Some(dev)
+        }
+    }
+
+    /// Iterator over the (extended) capabilities of a device
+    pub struct CapIter<'a> {
+        _dev: &'a PciDev<'a>,
+        next: *mut pci_cap,
+    }
+
+    impl Iterator for CapIter<'_> {
+        type Item = PciCap;
+
+        fn next(&mut self) -> Option<PciCap> {
+            if self.next.is_null() {
+                return None;
+            }
+            // SAFETY: self.next is a valid entry of the null-terminated
+            // capability linked list owned by libpci, owned by a device
+            // that is valid for the lifetime of the PciAccess.
+            let (id, addr, next) =
+                unsafe { ((*self.next).id, (*self.next).addr, (*self.next).next) };
+            self.next = next;
+            Some(PciCap { id, addr })
+        }
+    }
+}
+
+use pci::PciAccess;
+use pci::PciDev;
 
 const SEND_RECEIVE_BUFFER_LEN: usize = LIBSPDM_MAX_SPDM_MSG_SIZE as usize;
 const LIBSPDM_STATUS_ERROR_PEER: u32 =
@@ -55,6 +253,13 @@ impl PcieIdentifiers {
         PcieIdentifiers { vid, devid }
     }
 }
+
+/// The video and device ID registered by [`register_device`].
+fn pcie_ids() -> (u16, u16) {
+    let ids = PCIE_IDENTIFIERS.lock().unwrap();
+    (ids.vid, ids.devid)
+}
+
 /// # Summary
 ///
 /// Sends message using the PCIe DOE extended capability by writing the
@@ -82,12 +287,14 @@ unsafe extern "C" fn doe_pci_cfg_send_message(
     message_ptr: *const c_void,
     _timeout: u64,
 ) -> u32 {
-    let message = message_ptr as *const u8;
-    let msg_buf = unsafe { from_raw_parts(message, message_size) };
+    // SAFETY: libspdm passes a pointer to a message of `message_size`
+    // bytes.
+    let msg_buf = unsafe { from_raw_parts(message_ptr as *const u8, message_size) };
 
     info!("Sending message {msg_buf:x?}");
-    let pcie_ids = PCIE_IDENTIFIERS.lock().unwrap();
-    let (pacc, device, doe_offset) = get_pcie_dev(pcie_ids.vid, pcie_ids.devid).unwrap();
+    let (vid, devid) = pcie_ids();
+    let mut pacc = PciAccess::new().expect("Failed to setup PCI access");
+    let (device, doe_offset) = pacc.find_doe_device(vid, devid).unwrap();
     if let Err(e) = doe_wait_not_busy(device, doe_offset) {
         match e {
             DoeStatus::DoeStatusErr => {
@@ -100,20 +307,12 @@ unsafe extern "C" fn doe_pci_cfg_send_message(
     for chunk in msg_buf.chunks(4) {
         let data = u32::from_le_bytes(chunk[0..4].try_into().unwrap());
 
-        unsafe { pci_write_long(device, doe_offset + DOE_WRITE_DATA_MAILBOX, data) };
+        device.write_long(doe_offset + DOE_WRITE_DATA_MAILBOX, data);
     }
 
     // Set the DOE Go bit to indicate we are all done
-    let doe_control = unsafe { pci_read_long(device, doe_offset + DOE_CONTROL) };
-    unsafe {
-        pci_write_long(
-            device,
-            doe_offset + DOE_CONTROL,
-            doe_control | DOE_CONTROL_GO,
-        )
-    };
-
-    unsafe { pci_cleanup(pacc) };
+    let doe_control = device.read_long(doe_offset + DOE_CONTROL);
+    device.write_long(doe_offset + DOE_CONTROL, doe_control | DOE_CONTROL_GO);
 
     info!("Sent!\n");
     0
@@ -150,12 +349,20 @@ unsafe extern "C" fn doe_pci_cfg_receive_message(
     message_ptr: *mut *mut c_void,
     _timeout: u64,
 ) -> u32 {
+    // SAFETY: message_ptr points to a valid device receive buffer of
+    // SEND_RECEIVE_BUFFER_LEN bytes, obtained from libspdm's registered
+    // buffer callbacks.
     let message = unsafe { *message_ptr as *mut u8 };
+    // SAFETY: message is a valid pointer to SEND_RECEIVE_BUFFER_LEN bytes,
+    // as provided by libspdm's registered buffer callbacks.
     let msg_buf = unsafe { from_raw_parts_mut(message, SEND_RECEIVE_BUFFER_LEN) };
 
     info!("Receiving message");
-    let pcie_ids = PCIE_IDENTIFIERS.lock().unwrap();
-    let (pacc, device, doe_offset) = get_pcie_dev(pcie_ids.vid, pcie_ids.devid).unwrap();
+
+    let (vid, devid) = pcie_ids();
+    let mut pacc = PciAccess::new().expect("Failed to setup PCI access");
+    let (device, doe_offset) = pacc.find_doe_device(vid, devid).unwrap();
+
     if let Err(e) = doe_wait_status_dor(device, doe_offset) {
         match e {
             DoeStatus::DoeStatusErr => {
@@ -166,25 +373,24 @@ unsafe extern "C" fn doe_pci_cfg_receive_message(
     };
 
     let mut bytes_received = 0;
-    let mut doe_status = unsafe { pci_read_long(device, doe_offset + DOE_STATUS) };
+    let mut doe_status = device.read_long(doe_offset + DOE_STATUS);
 
     // Read data until there is no more
     while doe_status & DOE_STATUS_DOR == DOE_STATUS_DOR && (bytes_received + 4) < msg_buf.len() {
-        let data = unsafe { pci_read_long(device, doe_offset + DOE_READ_DATA_MAILBOX) };
+        let data = device.read_long(doe_offset + DOE_READ_DATA_MAILBOX);
         msg_buf[bytes_received..(bytes_received + 4)].copy_from_slice(&data.to_le_bytes());
         bytes_received += 4;
 
         // Clear the data by writing to the FIFO (note we can write anything)
-        unsafe { pci_write_long(device, doe_offset + DOE_READ_DATA_MAILBOX, 0xDEADBEEF) };
+        device.write_long(doe_offset + DOE_READ_DATA_MAILBOX, 0xDEADBEEF);
 
-        doe_status = unsafe { pci_read_long(device, doe_offset + DOE_STATUS) };
+        doe_status = device.read_long(doe_offset + DOE_STATUS);
     }
 
+    // SAFETY: message_size is a valid out pointer provided by libspdm.
     unsafe { *message_size = bytes_received };
 
     info!("Received: {:x?}", &msg_buf[0..bytes_received]);
-
-    unsafe { pci_cleanup(pacc) };
 
     0
 }
@@ -281,50 +487,28 @@ fn get_pcie_dev_name(vendor_id: u16, device_id: u16) -> Option<String> {
 /// On success a list of PCIe DoE supported devices and their names
 /// or None if no such devices exists
 pub fn get_doe_supported_devs() -> Option<Vec<PcieDevInfo>> {
-    let pacc = unsafe { pci_alloc() };
-    if pacc.is_null() {
-        error!("Failed to setup PCI access");
-        return None;
-    }
-
-    unsafe { pci_init(pacc) };
-    unsafe { pci_scan_bus(pacc) };
-
-    let mut device: *mut pci_dev = unsafe { (*pacc).devices };
+    let pacc = PciAccess::new()?;
     let mut doe_supported_dev: Vec<PcieDevInfo> = Vec::new();
 
-    while !device.is_null() {
-        unsafe {
-            pci_fill_info(
-                device,
-                (PCI_FILL_IDENT | PCI_FILL_BASES | PCI_FILL_CLASS | PCI_FILL_EXT_CAPS) as i32,
-            )
-        };
-
-        if get_doe_offset(device).is_ok() {
+    for device in pacc.devices() {
+        if device.doe_offset().is_some() {
             // Behold, it has DoE support
-            let dev_name = if let Some(name) =
-                unsafe { get_pcie_dev_name((*device).vendor_id, (*device).device_id) }
-            {
+            let vendor_id = device.vendor_id();
+            let device_id = device.device_id();
+            let dev_name = if let Some(name) = get_pcie_dev_name(vendor_id, device_id) {
                 name
             } else {
-                warn!(
-                    "Device name not found for [{:04x}:{:04x}]",
-                    unsafe { (*device).vendor_id },
-                    unsafe { (*device).device_id }
-                );
+                warn!("Device name not found for [{vendor_id:04x}:{device_id:04x}]");
                 "Unnamed".to_string()
             };
             doe_supported_dev.push(PcieDevInfo {
                 name: dev_name,
-                vendor_id: unsafe { (*device).vendor_id },
-                device_id: unsafe { (*device).device_id },
+                vendor_id,
+                device_id,
             });
         }
-        unsafe { device = (*device).next };
     }
 
-    unsafe { pci_cleanup(pacc) };
     if doe_supported_dev.is_empty() {
         return None;
     }
@@ -346,101 +530,9 @@ pub fn get_doe_supported_devs() -> Option<Vec<PcieDevInfo>> {
 /// * Ok(()): If the device exists and DOE is supported
 /// * Err(()): On device not found or when DOE is unsupported
 pub fn probe_doe_pci_dev(vid: u16, dev_id: u16) -> Result<(), ()> {
-    // In an error case, `get_pcie_dev` will clean up
-    let (pacc, _, _) = get_pcie_dev(vid, dev_id)?;
-    unsafe { pci_cleanup(pacc) };
+    let mut pacc = PciAccess::new().ok_or(())?;
+    pacc.find_doe_device(vid, dev_id)?;
     Ok(())
-}
-
-/// # Summary
-///
-/// A helper function to scan PCIe devices and to fetch the PCIe device.
-///
-/// # Parameter
-///
-/// * `dev_vid`: PCIe Vendor ID
-/// * `dev_id`: PCIe device ID
-///
-/// # Returns
-///
-/// On success returns a tuple containing:
-/// * `pacc`: A pointer to a `pci_access` struct
-/// * `device`: `pci_dev` pointing to the device
-/// * `doe_offset`: The offset to the DOE capability in the extended
-///                 capabilities list
-///
-/// *  Err(()): On device not found
-pub fn get_pcie_dev(dev_vid: u16, dev_id: u16) -> Result<(*mut pci_access, *mut pci_dev, i32), ()> {
-    let pacc = unsafe { pci_alloc() };
-    if pacc.is_null() {
-        return Err(());
-    }
-
-    unsafe { pci_init(pacc) };
-    unsafe { pci_scan_bus(pacc) };
-
-    let mut device = unsafe { (*pacc).devices };
-
-    while !device.is_null() {
-        unsafe {
-            pci_fill_info(
-                device,
-                (PCI_FILL_IDENT | PCI_FILL_BASES | PCI_FILL_CLASS | PCI_FILL_EXT_CAPS) as i32,
-            )
-        };
-
-        if unsafe { (*device).vendor_id == dev_vid && (*device).device_id == dev_id } {
-            // Device found
-            break;
-        }
-        unsafe { device = (*device).next };
-    }
-
-    if device.is_null() {
-        // We didn't find anything, return
-        unsafe { pci_cleanup(pacc) };
-        error!("Device [VID: {} | DevID: {}] not found!", dev_vid, dev_id);
-        return Err(());
-    }
-
-    if let Ok(doe_offset) = get_doe_offset(device) {
-        Ok((pacc, device, doe_offset))
-    } else {
-        unsafe { pci_cleanup(pacc) };
-        error!("DOE not found in the extended capability list");
-        Err(())
-    }
-}
-
-/// # Summary
-///
-/// Traverse the PCIe extended capabilities linked list for this `pci_dev`
-/// and find DOE. If found, return the offset at which it exists or return
-/// and Err(()).
-///
-/// # Parameter
-///
-/// * `device`: `pci_dev` pointing to the target device
-/// * `doe_offset`: offset at which doe sits in the extended capability list
-///
-/// # Returns
-///
-/// Ok(doe_offset) on success, indicating the DOE offset position in the extended
-/// capabilities list.
-///
-/// Err(()) if DOE is not found.
-fn get_doe_offset(pdev: *mut pci_dev) -> Result<i32, ()> {
-    let mut current = unsafe { (*pdev).first_cap };
-    while !current.is_null() {
-        // Check if this is a DOE Capability (0x2E)
-        if unsafe { (*current).id } == 0x2E {
-            // Get the offset, note this is a u32 but all the pci functions take
-            // an int as the offset argument. So return as int.
-            return Ok(i32::try_from(unsafe { (*current).addr }).unwrap());
-        }
-        unsafe { current = (*current).next };
-    }
-    Err(())
 }
 
 /// # Summary
@@ -450,26 +542,22 @@ fn get_doe_offset(pdev: *mut pci_dev) -> Result<i32, ()> {
 ///
 /// # Parameter
 ///
-/// * `device`: `pci_dev` pointing to the target device
+/// * `device`: The target device
 /// * `doe_offset`: offset at which doe sits in the extended capability list
 ///
 /// # Returns
 ///
 /// OK(()) on success, indicating the device is no longer busy
 /// Err(DoeStatusErr) if the device has set the Status::Err bit.
-///
-/// # Panics
-///
-/// Panics if `pci_dev` is invalid
-fn doe_wait_not_busy(device: *mut pci_dev, doe_offset: i32) -> Result<(), DoeStatus> {
-    let mut doe_status = unsafe { pci_read_long(device, doe_offset + DOE_STATUS) };
+fn doe_wait_not_busy(device: PciDev, doe_offset: i32) -> Result<(), DoeStatus> {
+    let mut doe_status = device.read_long(doe_offset + DOE_STATUS);
 
     while doe_status & DOE_STATUS_BUSY == DOE_STATUS_BUSY {
         if doe_status & DOE_STATUS_ERR == DOE_STATUS_ERR {
             error!("Device DOE status error");
             return Err(DoeStatus::DoeStatusErr);
         }
-        doe_status = unsafe { pci_read_long(device, doe_offset + DOE_STATUS) };
+        doe_status = device.read_long(doe_offset + DOE_STATUS);
     }
     Ok(())
 }
@@ -486,19 +574,15 @@ enum DoeStatus {
 ///
 /// # Parameter
 ///
-/// * `device`: `pci_dev` pointing to the target device
+/// * `device`: The target device
 /// * `doe_offset`: offset at which doe sits in the extended capability list
 ///
 /// # Returns
 ///
 /// OK(()) on success, host may attempt read the data from the target now.
 /// Err(DoeStatusErr) if the device has set the Status::Err bit.
-///
-/// # Panics
-///
-/// Panics if `pci_dev` is invalid
-fn doe_wait_status_dor(device: *mut pci_dev, doe_offset: i32) -> Result<(), DoeStatus> {
-    let mut doe_status = unsafe { pci_read_long(device, doe_offset + DOE_STATUS) };
+fn doe_wait_status_dor(device: PciDev, doe_offset: i32) -> Result<(), DoeStatus> {
+    let mut doe_status = device.read_long(doe_offset + DOE_STATUS);
 
     // Wait for the data object ready to be true
     while doe_status & DOE_STATUS_DOR != DOE_STATUS_DOR {
@@ -506,7 +590,7 @@ fn doe_wait_status_dor(device: *mut pci_dev, doe_offset: i32) -> Result<(), DoeS
             error!("Device DOE status error");
             return Err(DoeStatus::DoeStatusErr);
         }
-        doe_status = unsafe { pci_read_long(device, doe_offset + DOE_STATUS) };
+        doe_status = device.read_long(doe_offset + DOE_STATUS);
     }
     Ok(())
 }
@@ -517,29 +601,19 @@ fn doe_wait_status_dor(device: *mut pci_dev, doe_offset: i32) -> Result<(), DoeS
 ///
 /// # Parameter
 ///
-/// * `device`: `pci_dev` pointing to the target device
+/// * `device`: The target device
 /// * `doe_offset`: offset at which doe sits in the extended capability list
 /// * `block_on_status_err`: block until DoE Status Error has  cleared
-///
-/// # Panics
-///
-/// Panics if `pci_dev` is invalid
-fn doe_issue_abort(device: *mut pci_dev, doe_offset: i32, block_on_status_err: bool) {
-    let doe_control = unsafe { pci_read_long(device, doe_offset + DOE_CONTROL) };
+fn doe_issue_abort(device: PciDev, doe_offset: i32, block_on_status_err: bool) {
+    let doe_control = device.read_long(doe_offset + DOE_CONTROL);
     warn!("Issuing DOE Control abort");
-    unsafe {
-        pci_write_long(
-            device,
-            doe_offset + DOE_CONTROL,
-            doe_control | DOE_CONTROL_ABORT,
-        )
-    };
+    device.write_long(doe_offset + DOE_CONTROL, doe_control | DOE_CONTROL_ABORT);
 
     if block_on_status_err {
         debug!("Waiting for DOE status error to clear");
-        let mut doe_status = unsafe { pci_read_long(device, doe_offset + DOE_STATUS) };
+        let mut doe_status = device.read_long(doe_offset + DOE_STATUS);
         while doe_status & DOE_STATUS_ERR == DOE_STATUS_ERR {
-            doe_status = unsafe { pci_read_long(device, doe_offset + DOE_STATUS) };
+            doe_status = device.read_long(doe_offset + DOE_STATUS);
         }
     }
     debug!("DOE Status error Cleared");
@@ -551,18 +625,14 @@ fn doe_issue_abort(device: *mut pci_dev, doe_offset: i32, block_on_status_err: b
 ///
 /// # Parameter
 ///
-/// * `device`: `pci_dev` pointing to the target device
+/// * `device`: The target device
 /// * `doe_offset`: offset at which doe sits in the extended capability list
 ///
 /// # Returns
 ///
 /// The capability version
-///
-/// # Panics
-///
-/// Panics if `pci_dev` is invalid
-fn doe_capability_version(device: *mut pci_dev, doe_offset: i32) -> u8 {
-    let doe_extended_cap = unsafe { pci_read_long(device, doe_offset) };
+fn doe_capability_version(device: PciDev, doe_offset: i32) -> u8 {
+    let doe_extended_cap = device.read_long(doe_offset);
 
     ((doe_extended_cap & 0xF0000) >> 16) as u8
 }
@@ -687,32 +757,9 @@ impl fmt::Display for DoeDiscoveryPacket {
     }
 }
 
-/// # Summary
-///
-/// Basic test case to issue a single DOE discovery request
-///
-/// # Returns
-///
-/// OK(()) on success
-///
-/// # Panics
-///
-/// Panics if test setup fails
-/// Panics if the tests assertions fail
-pub fn test_discovery_basic() -> Result<(), ()> {
-    info!("--- Testing Discovery: Basic ---");
-    let pcie_ids = PCIE_IDENTIFIERS.lock().unwrap();
-    let (pacc, device, doe_offset) = get_pcie_dev(pcie_ids.vid, pcie_ids.devid).unwrap();
-    doe_wait_not_busy(device, doe_offset).map_err(|e| match e {
-        DoeStatus::DoeStatusErr => {
-            doe_issue_abort(device, doe_offset, true);
-        }
-    })?;
-
-    let doe_version = doe_capability_version(device, doe_offset);
-    let doe_discovery_index: u32 = 0;
-
-    let discovery_packet = if doe_version == DOE_VERSION {
+/// Construct a discovery request packet for `doe_discovery_index`.
+fn doe_discovery_packet(doe_version: u8, doe_discovery_index: u32) -> DoeDiscoveryPacket {
+    if doe_version == DOE_VERSION {
         DoeDiscoveryPacket {
             header1: (PCI_DOE_PROTOCOL_DISCOVERY << DOE_HEADER1_OFST_TYPE)
                 | (PCI_VENDOR_ID_PCI_SIG << DOE_HEADER1_OFST_VID),
@@ -729,21 +776,29 @@ pub fn test_discovery_basic() -> Result<(), ()> {
             header2: 3 << DOE_HEADER2_OFST_LEN,
             dw0: doe_discovery_index << DOE_DISC_OFST_SHIFT,
         }
-    };
-    info!("Discovery Request: {}", discovery_packet);
-    for data in discovery_packet.as_array().iter() {
-        unsafe { pci_write_long(device, doe_offset + DOE_WRITE_DATA_MAILBOX, *data) };
+    }
+}
+
+/// Issue `packet` over the DOE mailbox and read the response.
+fn doe_issue_discovery(
+    device: PciDev,
+    doe_offset: i32,
+    packet: &DoeDiscoveryPacket,
+) -> Result<DoeDiscoveryResponse, ()> {
+    doe_wait_not_busy(device, doe_offset).map_err(|e| match e {
+        DoeStatus::DoeStatusErr => {
+            doe_issue_abort(device, doe_offset, true);
+        }
+    })?;
+
+    info!("Discovery Request: {}", packet);
+    for data in packet.as_array().iter() {
+        device.write_long(doe_offset + DOE_WRITE_DATA_MAILBOX, *data);
     }
 
     // Set the DOE Go bit to indicate we are all done
-    let doe_control = unsafe { pci_read_long(device, doe_offset + DOE_CONTROL) };
-    unsafe {
-        pci_write_long(
-            device,
-            doe_offset + DOE_CONTROL,
-            doe_control | DOE_CONTROL_GO,
-        )
-    };
+    let doe_control = device.read_long(doe_offset + DOE_CONTROL);
+    device.write_long(doe_offset + DOE_CONTROL, doe_control | DOE_CONTROL_GO);
 
     // Wait for a response
     doe_wait_status_dor(device, doe_offset).map_err(|e| match e {
@@ -755,15 +810,42 @@ pub fn test_discovery_basic() -> Result<(), ()> {
     // Read and Print Response
     let mut recv = DoeDiscoveryResponse(Vec::new());
 
-    let mut doe_status = unsafe { pci_read_long(device, doe_offset + DOE_STATUS) };
+    let mut doe_status = device.read_long(doe_offset + DOE_STATUS);
 
     while doe_status & DOE_STATUS_DOR == DOE_STATUS_DOR {
         recv.0
-            .push((unsafe { pci_read_long(device, doe_offset + DOE_READ_DATA_MAILBOX) }).to_le());
+            .push(device.read_long(doe_offset + DOE_READ_DATA_MAILBOX).to_le());
         // Clear the data by writing to the FIFO (note we can write anything)
-        unsafe { pci_write_long(device, doe_offset + DOE_READ_DATA_MAILBOX, 0xDEADBEEF) };
-        doe_status = unsafe { pci_read_long(device, doe_offset + DOE_STATUS) };
+        device.write_long(doe_offset + DOE_READ_DATA_MAILBOX, 0xDEADBEEF);
+        doe_status = device.read_long(doe_offset + DOE_STATUS);
     }
+
+    Ok(recv)
+}
+
+/// # Summary
+///
+/// Basic test case to issue a single DOE discovery request
+///
+/// # Returns
+///
+/// OK(()) on success
+///
+/// # Panics
+///
+/// Panics if test setup fails
+/// Panics if the tests assertions fail
+pub fn test_discovery_basic() -> Result<(), ()> {
+    info!("--- Testing Discovery: Basic ---");
+    let (vid, devid) = pcie_ids();
+    let mut pacc = PciAccess::new().expect("Failed to setup PCI access");
+    let (device, doe_offset) = pacc.find_doe_device(vid, devid).unwrap();
+    let doe_version = doe_capability_version(device, doe_offset);
+    let doe_discovery_index: u32 = 0;
+
+    let discovery_packet = doe_discovery_packet(doe_version, doe_discovery_index);
+    let recv = doe_issue_discovery(device, doe_offset, &discovery_packet)?;
+
     assert_eq!(
         recv.0.len(),
         3,
@@ -771,7 +853,6 @@ pub fn test_discovery_basic() -> Result<(), ()> {
         recv.0.len() * 4
     );
     info!("Discovery Response: {}", recv);
-    unsafe { pci_cleanup(pacc) };
     info!("[OK]\n");
     Ok(())
 }
@@ -794,72 +875,18 @@ pub fn test_discovery_basic() -> Result<(), ()> {
 /// Panics if the tests assertions fail
 pub fn test_discovery_all() -> Result<(), ()> {
     info!("--- Testing Discovery: All Discoverable objects ---");
-    let pcie_ids = PCIE_IDENTIFIERS.lock().unwrap();
-    let (pacc, device, doe_offset) = get_pcie_dev(pcie_ids.vid, pcie_ids.devid).unwrap();
-    doe_wait_not_busy(device, doe_offset).map_err(|e| match e {
-        DoeStatus::DoeStatusErr => {
-            doe_issue_abort(device, doe_offset, true);
-        }
-    })?;
-
+    let (vid, devid) = pcie_ids();
+    let mut pacc = PciAccess::new().expect("Failed to setup PCI access");
+    let (device, doe_offset) = pacc.find_doe_device(vid, devid).unwrap();
     let doe_version = doe_capability_version(device, doe_offset);
 
     let mut doe_discovery_index: u32 = 0;
-    let mut discovery_packet = DoeDiscoveryPacket {
-        header1: (PCI_DOE_PROTOCOL_DISCOVERY << DOE_HEADER1_OFST_TYPE)
-            | (PCI_VENDOR_ID_PCI_SIG << DOE_HEADER1_OFST_VID),
-        // We are sending 3DWs (inc 2 for header)
-        header2: 3 << DOE_HEADER2_OFST_LEN,
-        dw0: doe_discovery_index << DOE_DISC_OFST_SHIFT,
-    };
 
     loop {
         // We want to loop till we hit the end of discoverable objects on the
         // doe instance. Response `next_index` = 0 to indicate the final entry.
-        discovery_packet.dw0 = doe_discovery_index << DOE_DISC_OFST_SHIFT;
-        if doe_version == DOE_VERSION {
-            discovery_packet.dw0 |= (DOE_VERSION as u32) << DOE_REQUEST_VERSION_SHIFT;
-        }
-
-        doe_wait_not_busy(device, doe_offset).map_err(|e| match e {
-            DoeStatus::DoeStatusErr => {
-                doe_issue_abort(device, doe_offset, true);
-            }
-        })?;
-
-        info!("Discovery Request: {}", discovery_packet);
-
-        for data in discovery_packet.as_array().iter() {
-            unsafe { pci_write_long(device, doe_offset + DOE_WRITE_DATA_MAILBOX, *data) };
-        }
-        // Set the DOE Go bit to indicate we are all done
-        let doe_control = unsafe { pci_read_long(device, doe_offset + DOE_CONTROL) };
-        unsafe {
-            pci_write_long(
-                device,
-                doe_offset + DOE_CONTROL,
-                doe_control | DOE_CONTROL_GO,
-            )
-        };
-        // Wait for a response
-        doe_wait_status_dor(device, doe_offset).map_err(|e| match e {
-            DoeStatus::DoeStatusErr => {
-                doe_issue_abort(device, doe_offset, true);
-            }
-        })?;
-        // Read and Print Response
-        let mut recv = DoeDiscoveryResponse(Vec::new());
-
-        let mut doe_status = unsafe { pci_read_long(device, doe_offset + DOE_STATUS) };
-
-        while doe_status & DOE_STATUS_DOR == DOE_STATUS_DOR {
-            recv.0.push(
-                (unsafe { pci_read_long(device, doe_offset + DOE_READ_DATA_MAILBOX) }).to_le(),
-            );
-            // Clear the data by writing to the FIFO (note we can write anything)
-            unsafe { pci_write_long(device, doe_offset + DOE_READ_DATA_MAILBOX, 0xDEADBEEF) };
-            doe_status = unsafe { pci_read_long(device, doe_offset + DOE_STATUS) };
-        }
+        let discovery_packet = doe_discovery_packet(doe_version, doe_discovery_index);
+        let recv = doe_issue_discovery(device, doe_offset, &discovery_packet)?;
 
         // This is the 3rd dword which is the response data (see table 6-42)
         doe_discovery_index =
@@ -896,8 +923,6 @@ pub fn test_discovery_all() -> Result<(), ()> {
         }
         // Print the receive buffer.
         info!("Discovery Response: {}", recv);
-        // Clear the receive buffer
-        recv.0.clear();
 
         if doe_discovery_index == 0 {
             info!("All discoverable objects found, finishing up...");
@@ -905,7 +930,6 @@ pub fn test_discovery_all() -> Result<(), ()> {
         }
     }
 
-    unsafe { pci_cleanup(pacc) };
     info!("[OK]\n");
     Ok(())
 }
@@ -924,73 +948,16 @@ pub fn test_discovery_all() -> Result<(), ()> {
 /// Panics if the tests assertions fail
 pub fn test_discovery_error() -> Result<(), ()> {
     info!("--- Testing Discovery: Error Cases ---");
-    let pcie_ids = PCIE_IDENTIFIERS.lock().unwrap();
-    let (pacc, device, doe_offset) = get_pcie_dev(pcie_ids.vid, pcie_ids.devid).unwrap();
-
-    doe_wait_not_busy(device, doe_offset).map_err(|e| match e {
-        DoeStatus::DoeStatusErr => {
-            doe_issue_abort(device, doe_offset, true);
-        }
-    })?;
-
+    let (vid, devid) = pcie_ids();
+    let mut pacc = PciAccess::new().expect("Failed to setup PCI access");
+    let (device, doe_offset) = pacc.find_doe_device(vid, devid).unwrap();
     let doe_version = doe_capability_version(device, doe_offset);
 
     // Note that this index is invalid
     let doe_discovery_index: u32 = 32;
-    let discovery_packet = if doe_version == DOE_VERSION {
-        DoeDiscoveryPacket {
-            header1: (PCI_DOE_PROTOCOL_DISCOVERY << DOE_HEADER1_OFST_TYPE)
-                | (PCI_VENDOR_ID_PCI_SIG << DOE_HEADER1_OFST_VID),
-            // We are sending 3DWs (inc 2 for header)
-            header2: 3 << DOE_HEADER2_OFST_LEN,
-            dw0: (doe_discovery_index << DOE_DISC_OFST_SHIFT)
-                | ((DOE_VERSION as u32) << DOE_REQUEST_VERSION_SHIFT),
-        }
-    } else {
-        DoeDiscoveryPacket {
-            header1: (PCI_DOE_PROTOCOL_DISCOVERY << DOE_HEADER1_OFST_TYPE)
-                | (PCI_VENDOR_ID_PCI_SIG << DOE_HEADER1_OFST_VID),
-            // We are sending 3DWs (inc 2 for header)
-            header2: 3 << DOE_HEADER2_OFST_LEN,
-            dw0: doe_discovery_index << DOE_DISC_OFST_SHIFT,
-        }
-    };
+    let discovery_packet = doe_discovery_packet(doe_version, doe_discovery_index);
+    let recv = doe_issue_discovery(device, doe_offset, &discovery_packet)?;
 
-    info!("Discovery Request: {}", discovery_packet);
-
-    for data in discovery_packet.as_array().iter() {
-        unsafe { pci_write_long(device, doe_offset + DOE_WRITE_DATA_MAILBOX, *data) };
-    }
-
-    // Set the DOE Go bit to indicate we are all done
-    let doe_control = unsafe { pci_read_long(device, doe_offset + DOE_CONTROL) };
-    unsafe {
-        pci_write_long(
-            device,
-            doe_offset + DOE_CONTROL,
-            doe_control | DOE_CONTROL_GO,
-        )
-    };
-
-    // Wait for a response
-    doe_wait_status_dor(device, doe_offset).map_err(|e| match e {
-        DoeStatus::DoeStatusErr => {
-            doe_issue_abort(device, doe_offset, true);
-        }
-    })?;
-
-    // Read and Print Response
-    let mut recv = DoeDiscoveryResponse(Vec::new());
-
-    let mut doe_status = unsafe { pci_read_long(device, doe_offset + DOE_STATUS) };
-
-    while doe_status & DOE_STATUS_DOR == DOE_STATUS_DOR {
-        recv.0
-            .push((unsafe { pci_read_long(device, doe_offset + DOE_READ_DATA_MAILBOX) }).to_le());
-        // Clear the data by writing to the FIFO (note we can write anything)
-        unsafe { pci_write_long(device, doe_offset + DOE_READ_DATA_MAILBOX, 0xDEADBEEF) };
-        doe_status = unsafe { pci_read_long(device, doe_offset + DOE_STATUS) };
-    }
     assert_eq!(
         recv.0.len(),
         3,
@@ -1005,7 +972,6 @@ pub fn test_discovery_error() -> Result<(), ()> {
     );
 
     info!("Discovery Response: {}", recv);
-    unsafe { pci_cleanup(pacc) };
     info!("[OK]\n");
     Ok(())
 }

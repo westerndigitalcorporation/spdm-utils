@@ -707,7 +707,9 @@ fn qemu_storage_decode_transport_header(
         );
         return Err(());
     }
-    let qemu_hdr = unsafe { *(transport_msg.as_mut_ptr() as *mut QemuStorageSpdmTransportHeader) };
+    // The QemuStorageSpdmTransportHeader is the 3-byte libspdm storage
+    // transport virtual header followed by a little endian u32 length.
+    let qemu_length_raw = u32::from_le_bytes(transport_msg[3..7].try_into().unwrap());
     // Alias the Qemu header into libspdm_storage_transport_virtual_header_t
     // Which is the QemuStorageSpdmTransportHeader without the length field.
     let transport_msg_len = transport_msg_len - std::mem::size_of::<u32>();
@@ -733,7 +735,7 @@ fn qemu_storage_decode_transport_header(
     // passed to libspdm for further processing.
     transport_msg.copy_within(7.., 3);
 
-    let mut qemu_length: u32 = qemu_hdr.length;
+    let mut qemu_length: u32 = qemu_length_raw;
     qemu_length = if cmd == SOCKET_SPDM_STORAGE_IF_SEND {
         qemu_length += std::mem::size_of::<libspdm_storage_transport_virtual_header_t>() as u32;
         qemu_length

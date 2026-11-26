@@ -4,7 +4,8 @@ members = ["libspdm", "libspdm-sys", "spdm-transports", "spdm-utils"]
 default-members = ["libspdm", "spdm-utils"]
 
 # Clippy lints that we ignore
-# These aren't ignored for a good reason, just due to historical reasons
+# These are needed by the unsafe FFI-confining crates (libspdm,
+# spdm-transports). The spdm-utils binary has no unsafe code.
 [workspace.lints.clippy]
 not_unsafe_ptr_arg_deref = "allow"
 missing_safety_doc = "allow"

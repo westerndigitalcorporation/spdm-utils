@@ -10,6 +10,7 @@
 //!
 use crate::io_buffers;
 use crate::raw::*;
+use crate::storage_standards;
 use core::ffi::c_void;
 use core::ptr;
 use libspdm::libspdm_rs::*;
@@ -207,6 +208,18 @@ impl TryFrom<u8> for SpcSecurityProtocols {
     }
 }
 
+/// Execute the SG_IO ioctl with the given header.
+///
+/// # Returns
+///
+/// The ioctl return code, 0 on success.
+fn sg_io_ioctl(fd: i32, hdr: &mut sg_io_hdr_t) -> core::ffi::c_int {
+    // SAFETY: hdr is a valid `sg_io_hdr_t` with buffer pointers
+    // referencing buffers that are alive for the duration of the ioctl
+    // (owned by the caller's SgCmd).
+    unsafe { ioctl(fd, SG_IO as u64, hdr as *mut sg_io_hdr_t as *mut c_void) }
+}
+
 impl SgCmd {
     fn new(cdb_len: u8, direction: i32, bufsz: u32) -> Result<SgCmd, Errno> {
         if bufsz > SG_BUF_MAX_SIZE {
@@ -214,6 +227,9 @@ impl SgCmd {
         }
         // Setup SGIO header. sg_io_hdr_t has no Default type but can be zero
         // initialized and internal references set later.
+        // SAFETY: sg_io_hdr_t is a plain C data struct; an all-zero bit
+        // pattern plus the field initialisation below is a valid value.
+        // The buffer pointers are set by set_io_buffer_ptrs().
         let mut sg_io_hdr: sg_io_hdr_t = unsafe { std::mem::zeroed() };
         // 'S' for SCSI generic/SG (required)
         sg_io_hdr.interface_id = b'S' as i32;
@@ -345,15 +361,12 @@ impl SgCmd {
         header: &mut [u8; LIBSPDM_STORAGE_TRANSPORT_HEADER_SIZE as usize],
     ) -> Result<SgCmd, Errno> {
         let mut sg_cmd = SgCmd::new(cdb_len, direction, bufsz)?;
-        let hdr =
-            unsafe { *(header.as_mut_ptr() as *mut libspdm_storage_transport_virtual_header_t) };
+        let (security_protocol, spsp) = storage_standards::storage_transport_virtual_header(header);
 
         // Setup Security Out Command for SPDM request [IF-SEND]
         // OpCode
         sg_cmd.cmdp[0] = CmdType::SecurityProtocolOut.into();
-        sg_cmd.cmdp[1] = hdr.security_protocol;
-        // All fields in the storage transport are little endian
-        let spsp = u16::from_le(hdr.security_protocol_specific);
+        sg_cmd.cmdp[1] = security_protocol;
         sg_cmd.cmdp[2..=3].copy_from_slice(&spsp.to_be_bytes());
         sg_cmd.cmdp[4] = 0;
         sg_cmd.cmdp[5] = 0;
@@ -397,7 +410,7 @@ impl SgCmd {
         let mut transport_message_len = message_size;
         // We pass a pointer to this pointer when calling `libspdm_storage_encode_message()`
         // and buf_ptr ends up being changed to point at a section of `reply` in libspdm.
-        let mut transport_message = ptr::null_mut();
+        let mut transport_message: *mut c_void = ptr::null_mut();
 
         unsafe {
             libspdm_storage_encode_message(
@@ -410,17 +423,18 @@ impl SgCmd {
             )
         };
 
-        let transp_msg = unsafe { from_raw_parts_mut(transport_message, transport_message_len) };
-        let hdr = unsafe {
-            *(transp_msg.as_mut_ptr() as *mut libspdm_storage_transport_virtual_header_t)
-        };
+        // SAFETY: transport_message/transport_message_len point into the
+        // libspdm encoded message, as set by libspdm_storage_encode_message
+        // above.
+        let transp_msg =
+            unsafe { from_raw_parts_mut(transport_message as *mut u8, transport_message_len) };
+        let (security_protocol, spsp) =
+            storage_standards::storage_transport_virtual_header(transp_msg);
 
         // Setup Security In Command for SPDM response [IF-RECV]
         // OpCode
         sg_cmd.cmdp[0] = CmdType::SecurityProtocolIn.into();
-        sg_cmd.cmdp[1] = hdr.security_protocol;
-        // All fields in the storage transport are little endian
-        let spsp = u16::from_le(hdr.security_protocol_specific);
+        sg_cmd.cmdp[1] = security_protocol;
         sg_cmd.cmdp[2..=3].copy_from_slice(&spsp.to_be_bytes());
         sg_cmd.cmdp[4] = 0;
         sg_cmd.cmdp[5] = 0;
@@ -468,7 +482,7 @@ impl SgCmd {
     /// Err(Errno), on failure
     /// Ok(()), on success
     fn scsi_cmd_exec(&mut self, fd: i32) -> Result<(), Errno> {
-        let rc = unsafe { ioctl(fd, SG_IO as u64, &mut self.io_hdr as *mut _ as *mut c_void) };
+        let rc = sg_io_ioctl(fd, &mut self.io_hdr);
         if rc != 0 {
             let rc = Errno::last();
             error!("SG_IO ioctl failed: {}", rc);

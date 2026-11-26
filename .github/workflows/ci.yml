@@ -91,6 +91,18 @@ jobs:
         with:
           command: build
 
+      - name: Build all transports
+        uses: actions-rs/cargo@v1
+        with:
+          command: build
+          args: --features pci,nvme,scsi
+
+      - name: Build no_std library
+        uses: actions-rs/cargo@v1
+        with:
+          command: build
+          args: -p libspdm --no-default-features --features no_std
+
       - name: Test
         run: |
           cargo test; \
