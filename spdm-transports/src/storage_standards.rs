@@ -86,3 +86,12 @@ impl TryFrom<u8> for SpcSecurityProtocols {
         }
     }
 }
+
+/// Read the SPDM storage transport virtual header (DSP0286) from `buf`.
+///
+/// Returns (`security_protocol`, `security_protocol_specific`), the
+/// fields are little endian on the wire.
+pub fn storage_transport_virtual_header(buf: &[u8]) -> (u8, u16) {
+    assert!(buf.len() >= 3);
+    (buf[0], u16::from_le_bytes([buf[1], buf[2]]))
+}

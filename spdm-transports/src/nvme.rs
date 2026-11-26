@@ -11,6 +11,7 @@
 
 use crate::io_buffers;
 use crate::raw::*;
+use crate::storage_standards;
 use crate::storage_standards::{SpcSecurityProtocols, SpdmStorageOperationCodes};
 use core::ffi::c_void;
 use core::ptr;
@@ -405,15 +406,12 @@ impl NvmeSecSendCmds {
             return Err(Errno::ENOMSG);
         }
 
-        let trans_hdr =
-            unsafe { *(dptr.as_mut_ptr() as *mut libspdm_storage_transport_virtual_header_t) };
-        assert_eq!(
-            trans_hdr.security_protocol,
-            u8::from(SpcSecurityProtocols::DmtfSpdm)
-        );
+        let (security_protocol, security_protocol_specific) =
+            storage_standards::storage_transport_virtual_header(dptr);
+        assert_eq!(security_protocol, u8::from(SpcSecurityProtocols::DmtfSpdm));
 
-        let spsp0: u8 = (trans_hdr.security_protocol_specific & 0xFF) as u8;
-        let spsp1: u8 = (trans_hdr.security_protocol_specific >> 8) as u8;
+        let spsp0: u8 = (security_protocol_specific & 0xFF) as u8;
+        let spsp1: u8 = (security_protocol_specific >> 8) as u8;
 
         // Strip the transport header, only send the SPDM message.
         // The transport relevant SPDM data is passed through the storage API.
@@ -434,14 +432,12 @@ impl NvmeSecSendCmds {
             nssf: 0, //RSVD
             spsp0,
             spsp1,
-            secp: trans_hdr.security_protocol,
+            secp: security_protocol,
             tl: u32::try_from(transfer_len).unwrap(),
             data_len: u32::try_from(transfer_len).unwrap(),
-            data: unsafe {
-                dptr.as_mut_ptr()
-                    .add(LIBSPDM_STORAGE_TRANSPORT_HEADER_SIZE as usize)
-                    as *mut c_void
-            },
+            // Track in split of dptr past the transport header
+            data: dptr[LIBSPDM_STORAGE_TRANSPORT_HEADER_SIZE as usize..].as_mut_ptr()
+                as *mut c_void,
             timeout: 0, // Set at transport
             result: ptr::null_mut(),
         };
@@ -526,17 +522,16 @@ impl NvmeSecRecvCmds {
         }
 
         assert!(transport_message_len >= LIBSPDM_STORAGE_TRANSPORT_HEADER_SIZE as usize);
-        let trans_hdr = unsafe {
-            *(transport_message as *const u8 as *mut libspdm_storage_transport_virtual_header_t)
-        };
-        assert_eq!(
-            trans_hdr.security_protocol,
-            u8::from(SpcSecurityProtocols::DmtfSpdm)
-        );
+        // SAFETY: transport_message points to transport_message_len
+        // bytes of a libspdm encoded storage transport message.
+        let (security_protocol, spsp) =
+            storage_standards::storage_transport_virtual_header(unsafe {
+                from_raw_parts(transport_message as *const u8, transport_message_len)
+            });
+        assert_eq!(security_protocol, u8::from(SpcSecurityProtocols::DmtfSpdm));
 
         // Update based on libspdm encoded data
-        args.secp = trans_hdr.security_protocol;
-        let spsp = u16::from_le(trans_hdr.security_protocol_specific);
+        args.secp = security_protocol;
         args.spsp0 = (spsp & 0xFF) as u8;
         args.spsp1 = (spsp >> 8) as u8;
 
@@ -595,16 +590,14 @@ impl NvmeSecRecvCmds {
             )
         };
 
-        if !spdm::LibspdmReturnStatus::libspdm_status_is_success(rc) {
+        if !libspdm::spdm::LibspdmReturnStatus::libspdm_status_is_success(rc) {
             panic!("libspdm failed to encode transport: {:x}", rc);
         }
 
-        let trans_hdr =
-            unsafe { *(dptr.as_mut_ptr() as *mut libspdm_storage_transport_virtual_header_t) };
+        let (security_protocol, spsp) = storage_standards::storage_transport_virtual_header(dptr);
 
         // Update based on libspdm encoded data
-        args.secp = trans_hdr.security_protocol;
-        let spsp = u16::from_le(trans_hdr.security_protocol_specific);
+        args.secp = security_protocol;
         args.spsp0 = (spsp & 0xFF) as u8;
         args.spsp1 = (spsp >> 8) as u8;
 

@@ -154,11 +154,18 @@ in a single burst down by chunking the SPDM message data into frames of digestib
 
 ## Build the binary
 
-SPDM-Utils is a Cargo workspace containing three crates:
+SPDM-Utils is a Cargo workspace containing four crates:
 
 - `libspdm-sys`: raw FFI bindings to libspdm generated with bindgen.
-- `libspdm`: the Rust wrapper around libspdm used by SPDM-Utils.
+- `libspdm`: the Rust wrapper around libspdm used by SPDM-Utils. All
+  unsafe interaction with libspdm is confined to this crate and
+  `libspdm-sys`.
+- `spdm-transports`: the SPDM transport backends (TCP, QEMU, USB-I2C and
+  the feature-gated PCIe DOE, NVMe and SCSI backends), including the
+  libspdm device IO callbacks.
 - `spdm-utils`: the `spdm_utils` binary.
+
+The `spdm-utils` crate is built with `#![forbid(unsafe_code)]`.
 
 Then you can build SPDM-Utils with
 

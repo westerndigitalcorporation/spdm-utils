@@ -40,6 +40,7 @@ fn main() {
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
         .use_core()
         .blocklist_item("max_align_t")
+        .wrap_unsafe_ops(true)
         .generate()
         .expect("Unable to generate transport bindings");
 
