@@ -705,6 +705,8 @@ static ENCAP_CERT_CHAIN: AtomicPtr<u8> = AtomicPtr::new(core::ptr::null_mut());
 /// * `last_request_code`: The request code the previous encapsulated
 ///                        message answered, or 0 if no request has been
 ///                        sent yet
+/// * `encap_response_status`: The status of processing the requester's
+///                            encapsulated response to `last_request_code`
 /// * `error_code`: The error code when the requester delivered an
 ///                 encapsulated ERROR, 0 otherwise
 /// * `terminate_flow`: Set to true to terminate the encapsulated flow
@@ -721,11 +723,19 @@ unsafe extern "C" fn encap_flow_handler(
     session_id: *const u32,
     encap_flow_type: libspdm_encap_flow_type_t,
     last_request_code: u8,
+    encap_response_status: libspdm_return_t,
     error_code: u8,
     terminate_flow: *mut bool,
     encap_request_size: *mut usize,
     encap_request: *mut c_void,
 ) -> libspdm_return_t {
+    // If the requester's encapsulated response to the previous request
+    // failed to process, libspdm terminates the flow once this function
+    // returns and ignores our outputs, so there is nothing further to do.
+    if LibspdmReturnStatus::libspdm_status_is_error(encap_response_status) {
+        return crate::spdm::_LIBSPDM_STATUS_SUCCESS;
+    }
+
     // The requester delivered an encapsulated ERROR, terminate the flow
     if error_code != 0 {
         unsafe { *terminate_flow = true };

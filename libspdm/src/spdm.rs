@@ -3463,6 +3463,8 @@ libspdm_match_fn_prototypes!(
 ///
 /// * `spdm_context`: The SPDM context
 /// * `slot_id`: The number of slot for the certificate chain
+/// * `key_pair_id`: The KeyPairID from the request, or 0 if
+///                  MULTI_KEY_CONN_RSP is false
 /// * `base_hash_algo`: Indicates the negotiated hash algorithm
 /// * `base_asym_algo`: Indicates the negotiated signing algorithms
 /// * `pqc_asym_algo`: Indicates the negotiated PQC signing algorithms
@@ -3488,6 +3490,7 @@ pub unsafe extern "C" fn libspdm_update_local_cert_chain(
     spdm_context: *mut c_void,
     _session_id: *const u32,
     slot_id: u8,
+    _key_pair_id: u8,
     base_hash_algo: u32,
     _base_asym_algo: u32,
     _pqc_asym_algo: u32,
@@ -3670,6 +3673,7 @@ libspdm_match_fn_prototypes!(
     unsafe extern "C" fn(
         *mut c_void,
         *const u32,
+        u8,
         u8,
         u32,
         u32,
