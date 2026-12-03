@@ -1,0 +1,32 @@
+[package]
+name = "spdm-transports"
+repository = "https://github.com/westerndigitalcorporation/SPDM-Utils"
+description = "SPDM transport backends for SPDM-Utils (TCP, QEMU, USB-I2C, PCIe DOE, NVMe, SCSI)"
+version = "1.0.0"
+authors = [
+    "Alistair Francis <alistair.francis@wdc.com>",
+    "Wilfred Mallawa <wilfred.mallawa@wdc.com",
+]
+edition = "2024"
+build = "build.rs"
+
+[features]
+pci = []
+nvme = []
+scsi = []
+
+[dependencies]
+libspdm = { path = "../libspdm" }
+log = "0.4"
+once_cell = "1.16"
+lazy_static = "1.4.0"
+libmctp = { version = "0.2" }
+serialport = { version = "4.3.0" }
+nix = { version = "0.29", features = ["user", "fs", "ioctl"] }
+page_size = "0.6"
+
+[build-dependencies]
+bindgen = "0.72.0"
+
+[lints]
+workspace = true

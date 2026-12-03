@@ -13,8 +13,10 @@
 //! so we are trusting libspdm here.
 //!
 
-use crate::*;
+use crate::io_buffers;
+use crate::raw::*;
 use core::ffi::c_void;
+use libspdm::libspdm_rs::*;
 use libspdm::libspdm_status_construct;
 use libspdm::spdm::LIBSPDM_MAX_SPDM_MSG_SIZE;
 use once_cell::sync::Lazy;

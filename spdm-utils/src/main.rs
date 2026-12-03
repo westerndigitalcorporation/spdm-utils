@@ -8,9 +8,14 @@
 //! (which is generated from here) or the README
 //!
 
+// All unsafe FFI operations are confined to the `libspdm` and
+// `spdm-transports` crates.
+#![forbid(unsafe_code)]
+
 use clap::{Parser, Subcommand};
 use futures::future::join_all;
 use libspdm::libspdm_rs::*;
+#[cfg(any(feature = "nvme", feature = "scsi"))]
 use nix::errno::Errno;
 use nix::unistd::geteuid;
 use sha2::{Digest, Sha256, Sha384, Sha512};
@@ -28,22 +33,17 @@ use once_cell::sync::Lazy;
 pub static SOCKET_PATH: &str = "SPDM-Utils-loopback-socket";
 
 mod cli_helpers;
-#[cfg(feature = "pci")]
-mod doe_pci_cfg;
-mod io_buffers;
-#[cfg(feature = "nvme")]
-mod nvme;
-mod qemu_server;
 mod request;
-#[cfg(feature = "scsi")]
-mod scsi;
-mod storage_standards;
 mod tcg_concise_evidence_binding;
-mod tcp_client;
-mod tcp_common;
-mod tcp_server;
 mod test_suite;
-mod usb_i2c;
+
+#[cfg(feature = "pci")]
+use spdm_transports::doe_pci_cfg;
+#[cfg(feature = "nvme")]
+use spdm_transports::nvme;
+#[cfg(feature = "scsi")]
+use spdm_transports::scsi;
+use spdm_transports::{qemu_server, tcp_client, tcp_server, usb_i2c};
 
 use const_format::formatcp;
 
@@ -1136,7 +1136,7 @@ async fn main() -> Result<(), ()> {
             }
         }
     }
-    io_buffers::drop_io_buffers();
+    spdm_transports::io_buffers::drop_io_buffers();
     Ok(())
 }
 

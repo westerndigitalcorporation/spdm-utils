@@ -21,7 +21,7 @@
 //!
 //! SAFETY: This file includes unsafe Rust.
 //!
-use crate::*;
+use crate::io_buffers;
 use core::ffi::c_void;
 use lazy_static::lazy_static;
 use libmctp::mctp_traits::SMBusMCTPRequestResponse;

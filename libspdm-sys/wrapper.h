@@ -2,19 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright (C) 2022, Western Digital Corporation or its affiliates.
 
-#ifdef RUST_STD
-#ifdef PCI
-#include <pci/pci.h>
-#endif //PCI
-#ifdef NVME
-#include <libnvme.h>
-#endif // NVME
-#ifdef SCSI
-#include <scsi/scsi.h>
-#include <scsi/sg.h>
-#endif //SCSI
-#endif // RUST_STD
-
 #include <library/spdm_common_lib.h>
 #include <library/spdm_crypt_lib.h>
 #include <library/spdm_lib_config.h>
