@@ -563,6 +563,9 @@ impl SpdmContext {
                 response_ptr_ptr,
             );
             if LibspdmReturnStatus::libspdm_status_is_error(ret) {
+                libspdm_rs::libspdm_release_receiver_buffer(
+                    cntx_ptr as *mut libspdm_rs::libspdm_context_t,
+                );
                 return Err(ret);
             }
         }
@@ -571,6 +574,14 @@ impl SpdmContext {
             unsafe { (*response_ptr_ptr) as *mut libspdm_rs::spdm_message_header_t };
         // SAFETY: `spdm_response_ptr` is cast from `response_ptr_ptr` which is an u8 buffer
         let spdm_response = unsafe { *spdm_response_ptr };
+
+        // The response header has been copied, the receiver buffer must be
+        // released before libspdm can receive another message.
+        unsafe {
+            libspdm_rs::libspdm_release_receiver_buffer(
+                cntx_ptr as *mut libspdm_rs::libspdm_context_t,
+            )
+        };
 
         if response_size < core::mem::size_of::<libspdm_rs::spdm_message_header_t>() {
             return Err(LIBSPDM_STATUS_INVALID_MSG_SIZE);
