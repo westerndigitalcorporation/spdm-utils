@@ -229,6 +229,16 @@ pub struct SpdmContext {
     context: *mut c_void,
     context_layout: Layout,
     scratch: Option<(*mut c_void, Layout)>,
+    /// The state attached with [`SpdmContext::attach_app_state`].
+    app_state: core::cell::Cell<Option<AppState>>,
+}
+
+/// An attached application state and the function to free it.
+type AppState = (*mut c_void, unsafe fn(*mut c_void));
+
+/// Free an application state attached with [`SpdmContext::attach_app_state`].
+unsafe fn drop_app_state<T>(state: *mut c_void) {
+    drop(unsafe { Box::from_raw(state as *mut T) });
 }
 
 impl SpdmContext {
@@ -246,6 +256,7 @@ impl SpdmContext {
                 context,
                 context_layout,
                 scratch: None,
+                app_state: core::cell::Cell::new(None),
             }
         }
     }
@@ -277,6 +288,7 @@ impl SpdmContext {
             context,
             context_layout: Layout::from_size_align(0, 8).unwrap(),
             scratch: None,
+            app_state: core::cell::Cell::new(None),
         })
     }
 
@@ -442,12 +454,19 @@ impl SpdmContext {
     /// ownership of it.
     ///
     /// The state can be retrieved with [`SpdmContext::app_state_mut`].
-    /// Only a single application state can be attached to a context.
+    /// Only a single application state can be attached to a context. The
+    /// state is dropped when the context is dropped.
     ///
     /// # Panics
     ///
-    /// Panics if the state could not be attached to the context.
+    /// Panics if the state could not be attached to the context, or if a
+    /// state is already attached.
     pub fn attach_app_state<T>(&self, state: Box<T>) {
+        assert!(
+            self.app_state.get().is_none(),
+            "An application state is already attached to the SPDM context"
+        );
+
         let parameter = libspdm_data_parameter_t::new_local(0);
         let state_ptr = Box::into_raw(state) as *mut c_void;
 
@@ -465,6 +484,11 @@ impl SpdmContext {
             !LibspdmReturnStatus::libspdm_status_is_error(ret),
             "Failed to attach application state to the SPDM context"
         );
+
+        self.app_state.set(Some((
+            state_ptr,
+            drop_app_state::<T> as unsafe fn(*mut c_void),
+        )));
     }
 
     /// Get the application state attached to the context with
@@ -514,6 +538,9 @@ impl Drop for SpdmContext {
                 dealloc(scratch as *mut u8, layout);
             }
             dealloc(self.context as *mut u8, self.context_layout);
+            if let Some((state, drop_state)) = self.app_state.take() {
+                drop_state(state);
+            }
         }
     }
 }
