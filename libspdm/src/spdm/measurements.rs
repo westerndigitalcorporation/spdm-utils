@@ -77,10 +77,12 @@ pub fn process_cbor_measurement_manifest(
 ) -> Result<(), ()> {
     print_measurement_manifest(measurement_manifest, false)?;
 
-    let spdm_toc = manifest::generate_direct_manifest(context, slot_id, measurement_manifest)
-        .map_err(|e| {
-            error!("Failed to generate direct manifest: {e:?}");
-        })?;
+    let mut records = Vec::new();
+    let spdm_toc =
+        manifest::generate_direct_manifest(context, slot_id, measurement_manifest, &mut records)
+            .map_err(|e| {
+                error!("Failed to generate direct manifest: {e:?}");
+            })?;
 
     let mut direct_manifest = Vec::new();
     minicbor::Encoder::new(&mut direct_manifest)
