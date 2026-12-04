@@ -240,20 +240,8 @@ pub fn setup_capabilities(
         };
         let buffer = buffer_vec.as_slice();
 
-        // libspdm stores the raw pointer (no copy) for the lifetime of
-        // the context, so leak the buffer intentionally.
-        let cert_chain: &'static mut [u8] = Box::leak(
-            libspdm::spdm::get_local_certchain(buffer, asym_algo, hash_algo, true)
-                .into_boxed_slice(),
-        );
-        if cntx
-            .set_data_slice(
-                libspdm_data_type_t_LIBSPDM_DATA_LOCAL_PUBLIC_CERT_CHAIN,
-                &parameter,
-                cert_chain,
-            )
-            .is_err()
-        {
+        let cert_chain = libspdm::spdm::get_local_certchain(buffer, asym_algo, hash_algo, true);
+        if cntx.set_local_cert_chain(slot_id, cert_chain).is_err() {
             error!("Failed to set [LIBSPDM_DATA_LOCAL_PUBLIC_CERT_CHAIN]");
             return Err(());
         }
@@ -905,19 +893,9 @@ pub fn setup_pqc_requester_cert_chain(
         Ok(data) => data,
     };
 
-    // libspdm stores the raw pointer (no copy) for the lifetime of the
-    // context, so leak the buffer intentionally.
-    let cert_chain: &'static mut [u8] =
-        Box::leak(get_local_certchain(&buffer, 0, hash_algo, true).into_boxed_slice());
-    let parameter = libspdm_data_parameter_t::new_local(slot_id);
-    if cntx
-        .set_data_slice(
-            libspdm_data_type_t_LIBSPDM_DATA_LOCAL_PUBLIC_CERT_CHAIN,
-            &parameter,
-            cert_chain,
-        )
-        .is_err()
-    {
+    // This replaces (and frees) the previous chain of the slot
+    let cert_chain = get_local_certchain(&buffer, 0, hash_algo, true);
+    if cntx.set_local_cert_chain(slot_id, cert_chain).is_err() {
         error!(
             "Failed to set PQC requester [LIBSPDM_DATA_LOCAL_PUBLIC_CERT_CHAIN] for slot {}",
             slot_id

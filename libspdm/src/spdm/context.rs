@@ -410,6 +410,12 @@ impl SpdmContext {
         Ok(())
     }
 
+    /// Set the local certificate chain of `slot_id`, see
+    /// [`set_local_cert_chain`].
+    pub fn set_local_cert_chain(&self, slot_id: u8, chain: Vec<u8>) -> Result<(), u32> {
+        set_local_cert_chain(self.context, slot_id, chain)
+    }
+
     /// Get the libspdm data item `data_type` into `data`.
     ///
     /// Returns Err(ret), where ret is a libspdm return status indicating
@@ -510,6 +516,7 @@ impl Drop for SpdmContext {
     fn drop(&mut self) {
         unsafe {
             libspdm_deinit_context(self.context);
+            free_context_certs(self.context);
             if let Some((scratch, layout)) = self.scratch.take() {
                 dealloc(scratch as *mut u8, layout);
             }
