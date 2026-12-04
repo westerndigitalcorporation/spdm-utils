@@ -456,8 +456,7 @@ pub fn prepare_request(
 
             if index as u32 == libspdm::libspdm_rs::SPDM_GET_MEASUREMENTS_REQUEST_MEASUREMENT_OPERATION_TOTAL_NUMBER_OF_MEASUREMENTS {
                 let num_meas_block = cntx
-                    .get_num_meas_blocks(session_info.slot_id, &mut measurement_record)
-                    .unwrap();
+                    .get_num_meas_blocks(session_info.slot_id, &mut measurement_record)?;
                 info!(
                     "Device has {} measurement block(s) available",
                     num_meas_block
