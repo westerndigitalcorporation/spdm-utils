@@ -10,8 +10,6 @@ use crate::spdm::LibspdmReturnStatus;
 use crate::spdm::SpdmContext;
 use crate::spdm::get_local_certchain;
 #[cfg(feature = "no_std")]
-use alloc::boxed::Box;
-#[cfg(feature = "no_std")]
 use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicPtr, Ordering};
@@ -349,17 +347,7 @@ pub fn setup_capabilities(
             cert_chain_vec = get_local_certchain(&buffer, asym_algo, hash_algo, false);
         }
 
-        // libspdm stores the raw pointer (no copy) for the lifetime of
-        // the context, so leak the buffer intentionally.
-        let cert_chain: &'static mut [u8] = Box::leak(cert_chain_vec.into_boxed_slice());
-
-        if LibspdmReturnStatus::libspdm_status_is_error(libspdm_set_data(
-            context,
-            libspdm_data_type_t_LIBSPDM_DATA_LOCAL_PUBLIC_CERT_CHAIN,
-            &parameter as *const libspdm_data_parameter_t,
-            cert_chain.as_mut_ptr() as *mut c_void,
-            cert_chain.len(),
-        )) {
+        if crate::spdm::set_local_cert_chain(context, slot_id, cert_chain_vec).is_err() {
             error!("Failed to set [LIBSPDM_DATA_LOCAL_PUBLIC_CERT_CHAIN]");
             return Err(());
         }
@@ -373,15 +361,7 @@ pub fn setup_capabilities(
                 Err(why) => panic!("couldn't open {}: {}", path.display(), why),
                 Ok(data) => data,
             };
-            let ca_cert_buf: &'static [u8] = Box::leak(ca_cert.into_boxed_slice());
-
-            libspdm_set_data(
-                context,
-                libspdm_data_type_t_LIBSPDM_DATA_PEER_PUBLIC_ROOT_CERT,
-                &parameter as *const libspdm_data_parameter_t,
-                ca_cert_buf.as_ptr() as *mut c_void,
-                ca_cert_buf.len(),
-            );
+            let _ = crate::spdm::add_peer_root_cert(context, slot_id, ca_cert);
         }
     }
 
@@ -461,20 +441,10 @@ fn setup_pqc_cert_bank_raw(
         Ok(data) => data,
     };
 
-    // libspdm stores the raw pointer (no copy) for the lifetime of the
-    // context, so leak the buffer intentionally.
-    let cert_chain: &'static mut [u8] =
-        Box::leak(get_local_certchain(&buffer, 0, hash_algo, false).into_boxed_slice());
-    let parameter = libspdm_data_parameter_t::new_local(slot_id);
-    if LibspdmReturnStatus::libspdm_status_is_error(unsafe {
-        libspdm_set_data(
-            context,
-            libspdm_data_type_t_LIBSPDM_DATA_LOCAL_PUBLIC_CERT_CHAIN,
-            &parameter as *const libspdm_data_parameter_t,
-            cert_chain.as_mut_ptr() as *mut c_void,
-            cert_chain.len(),
-        )
-    }) {
+    // This replaces (and frees) the previous chain of the slot, it's called
+    // for every connection that negotiates PQC
+    let cert_chain = get_local_certchain(&buffer, 0, hash_algo, false);
+    if crate::spdm::set_local_cert_chain(context, slot_id, cert_chain).is_err() {
         error!(
             "Failed to set PQC [LIBSPDM_DATA_LOCAL_PUBLIC_CERT_CHAIN] for slot {}",
             slot_id

@@ -8,6 +8,152 @@ use super::signing::libspdm_write_certificate_to_nvm;
 use super::*;
 use crate::libspdm_rs::*;
 
+/// What a certificate buffer owned on behalf of a libspdm context is used
+/// for, see [`set_local_cert_chain`].
+#[cfg(not(feature = "no_std"))]
+#[derive(PartialEq)]
+enum CertUse {
+    /// `LIBSPDM_DATA_LOCAL_PUBLIC_CERT_CHAIN` of a slot
+    LocalCertChain(u8),
+    /// A `LIBSPDM_DATA_PEER_PUBLIC_ROOT_CERT`
+    PeerRootCert,
+}
+
+/// A certificate buffer owned on behalf of a libspdm context.
+#[cfg(not(feature = "no_std"))]
+struct OwnedCert {
+    /// The `libspdm_context_t` that references `data`
+    context: usize,
+    usage: CertUse,
+    /// Only kept to own the buffer, libspdm reads it through the pointer
+    #[allow(dead_code)]
+    data: Box<[u8]>,
+}
+
+/// The certificate buffers referenced by libspdm contexts. libspdm stores
+/// pointers to the certificates, rather than copying them, so they are
+/// kept here until libspdm no longer uses them.
+#[cfg(not(feature = "no_std"))]
+static OWNED_CERTS: std::sync::Mutex<Vec<OwnedCert>> = std::sync::Mutex::new(Vec::new());
+
+fn set_cert_data(
+    context: *mut c_void,
+    data_type: libspdm_data_type_t,
+    slot_id: u8,
+    cert: &[u8],
+) -> Result<(), u32> {
+    let parameter = libspdm_rs::libspdm_data_parameter_t::new_local(slot_id);
+    let (cert_ptr, cert_len) = if cert.is_empty() {
+        (ptr::null(), 0)
+    } else {
+        (cert.as_ptr() as *const c_void, cert.len())
+    };
+    let ret = unsafe {
+        libspdm_rs::libspdm_set_data(
+            context,
+            data_type,
+            &parameter as *const libspdm_rs::libspdm_data_parameter_t,
+            cert_ptr as *mut c_void,
+            cert_len,
+        )
+    };
+    if LibspdmReturnStatus::libspdm_status_is_error(ret) {
+        return Err(ret);
+    }
+    Ok(())
+}
+
+/// # Summary
+///
+/// Set the local certificate chain (`LIBSPDM_DATA_LOCAL_PUBLIC_CERT_CHAIN`)
+/// of `slot_id` to `chain`, or clear it if `chain` is empty.
+///
+/// libspdm stores a pointer to the chain rather than copying it, so the
+/// chain is kept until it's replaced by another call for the same slot, or
+/// the context is dropped (see [`free_context_certs`]), and then freed.
+///
+/// # Returns
+///
+/// Ok(()) on success, Err(ret) with the libspdm status on failure
+pub fn set_local_cert_chain(context: *mut c_void, slot_id: u8, chain: Vec<u8>) -> Result<(), u32> {
+    let chain = chain.into_boxed_slice();
+    set_cert_data(
+        context,
+        libspdm_data_type_t_LIBSPDM_DATA_LOCAL_PUBLIC_CERT_CHAIN,
+        slot_id,
+        &chain,
+    )?;
+
+    #[cfg(not(feature = "no_std"))]
+    {
+        let mut certs = OWNED_CERTS.lock().unwrap();
+        // libspdm no longer references the previous chain of the slot
+        certs.retain(|c| {
+            c.context != context as usize || c.usage != CertUse::LocalCertChain(slot_id)
+        });
+        if !chain.is_empty() {
+            certs.push(OwnedCert {
+                context: context as usize,
+                usage: CertUse::LocalCertChain(slot_id),
+                data: chain,
+            });
+        }
+    }
+    // There's only a single context in no_std builds, which lives for the
+    // lifetime of the program
+    #[cfg(feature = "no_std")]
+    Box::leak(chain);
+
+    Ok(())
+}
+
+/// # Summary
+///
+/// Add `cert` as a trusted root certificate for the peer
+/// (`LIBSPDM_DATA_PEER_PUBLIC_ROOT_CERT`).
+///
+/// As with [`set_local_cert_chain`], the certificate is kept until the
+/// context is dropped.
+///
+/// # Returns
+///
+/// Ok(()) on success, Err(ret) with the libspdm status on failure
+pub fn add_peer_root_cert(context: *mut c_void, slot_id: u8, cert: Vec<u8>) -> Result<(), u32> {
+    let cert = cert.into_boxed_slice();
+    set_cert_data(
+        context,
+        libspdm_data_type_t_LIBSPDM_DATA_PEER_PUBLIC_ROOT_CERT,
+        slot_id,
+        &cert,
+    )?;
+
+    #[cfg(not(feature = "no_std"))]
+    OWNED_CERTS.lock().unwrap().push(OwnedCert {
+        context: context as usize,
+        usage: CertUse::PeerRootCert,
+        data: cert,
+    });
+    #[cfg(feature = "no_std")]
+    Box::leak(cert);
+
+    Ok(())
+}
+
+/// # Summary
+///
+/// Free the certificates kept for `context` by [`set_local_cert_chain`]
+/// and [`add_peer_root_cert`]. Called when the context is dropped, after
+/// libspdm is done with it.
+pub(crate) fn free_context_certs(context: *mut c_void) {
+    #[cfg(not(feature = "no_std"))]
+    OWNED_CERTS
+        .lock()
+        .unwrap()
+        .retain(|c| c.context != context as usize);
+    #[cfg(feature = "no_std")]
+    let _ = context;
+}
+
 /// for the LIBSPDM_DATA_BASE_HASH_ALGO data.
 ///
 /// # Parameter
@@ -18,13 +164,11 @@ use crate::libspdm_rs::*;
 ///
 /// # Returns
 ///
-/// Returns an owned `Vec<u8>` containing the certificate chain. The
-/// caller controls its lifetime: if the chain is being handed to
-/// `libspdm_set_data(LIBSPDM_DATA_LOCAL_PUBLIC_CERT_CHAIN, ...)` then
-/// libspdm stores the raw pointer (no copy) and the buffer must outlive
-/// the SPDM context — `Box::leak`/`mem::forget` it in that case. For
-/// APIs that copy the data (e.g. `libspdm_set_certificate`) the buffer
-/// can be dropped after the call.
+/// Returns an owned `Vec<u8>` containing the certificate chain. libspdm
+/// stores a pointer to `LIBSPDM_DATA_LOCAL_PUBLIC_CERT_CHAIN` (no copy), so
+/// use [`set_local_cert_chain`] to set it, which keeps the chain for as
+/// long as libspdm uses it. For APIs that copy the data (e.g.
+/// `libspdm_set_certificate`) the buffer can be dropped after the call.
 ///
 /// # Panics
 ///
@@ -310,31 +454,13 @@ pub unsafe extern "C" fn libspdm_update_local_cert_chain(
         }
     };
 
-    // libspdm stores the raw pointer (no copy) for the lifetime of the
-    // context, so leak the buffer intentionally. The old certificate chain
-    // can be freed at this point, as we can't free() the previous buffer
-    // stored in libspdm, implementations need to keep track of the buffer
-    // separately.
-    let (chain_ptr, chain_len) = match new_buffer {
-        Some(chain) => {
-            let chain: &'static mut [u8] = Box::leak(chain);
-            (chain.as_mut_ptr() as *const c_void, chain.len())
-        }
-        None => (ptr::null(), 0),
-    };
-
-    let parameter = libspdm_rs::libspdm_data_parameter_t::new_local(slot_id);
-    let status = unsafe {
-        libspdm_rs::libspdm_set_data(
-            spdm_context,
-            libspdm_data_type_t_LIBSPDM_DATA_LOCAL_PUBLIC_CERT_CHAIN,
-            &parameter as *const libspdm_rs::libspdm_data_parameter_t,
-            chain_ptr,
-            chain_len,
-        )
-    };
-
-    !LibspdmReturnStatus::libspdm_status_is_error(status)
+    // This replaces (and frees) the previous chain of the slot
+    set_local_cert_chain(
+        spdm_context,
+        slot_id,
+        new_buffer.map(|chain| chain.into_vec()).unwrap_or_default(),
+    )
+    .is_ok()
 }
 #[cfg(test)]
 libspdm_match_fn_prototypes!(
