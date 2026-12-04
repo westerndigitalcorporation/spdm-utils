@@ -507,12 +507,16 @@ pub unsafe extern "C" fn libspdm_gen_csr(
     //       responder needs a reset to process a GET_CSR request.
     //       So an spdm-utils requester should never request to see a cached
     //       CSR using a csr_tracking_tag value of [1, 7].
-    if !req_csr_tracking_tag.is_null() {
-        assert_eq!(unsafe { *req_csr_tracking_tag }, 0);
+    if !req_csr_tracking_tag.is_null() && unsafe { *req_csr_tracking_tag } != 0 {
+        error!("GET_CSR: CSR tracking tags are not supported");
+        return false;
     }
 
     // TODO: Overwrite is not supported
-    assert!(!overwrite);
+    if overwrite {
+        error!("GET_CSR: Overwrite is not supported");
+        return false;
+    }
 
     let is_device_cert_model = req_cert_model == SPDM_CERTIFICATE_INFO_CERT_MODEL_DEVICE_CERT as u8;
 
