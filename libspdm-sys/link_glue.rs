@@ -16,10 +16,46 @@
 //! `libspdm_tests`).
 
 use std::env;
+use std::path::Path;
 
 /// Emit the linker arguments required to link against libspdm and the
 /// library search paths to find them.
+#[allow(dead_code)]
 pub fn emit() {
+    emit_with_platform_lib("platform_lib");
+}
+
+/// As [`emit`], but for the cargo-fuzz targets.
+///
+/// This links libspdm's null platform library.
+///
+/// The coverage instrumented libspdm built by `fuzz/build-libspdm.sh` is used.
+#[allow(dead_code)]
+pub fn emit_for_fuzzing() {
+    let lib_dir = format!("{}/target/libspdm-libfuzzer/lib", workspace_root());
+    if Path::new(&lib_dir).is_dir() {
+        println!("cargo:rustc-link-search={lib_dir}");
+    } else {
+        println!("cargo:warning=No instrumented libspdm found, run fuzz/build-libspdm.sh");
+    }
+    println!("cargo:rerun-if-changed={lib_dir}");
+
+    emit_with_platform_lib("platform_lib_null");
+}
+
+/// This file is included from build scripts of packages inside the
+/// workspace, find the workspace root by looking for libspdm.
+fn workspace_root() -> String {
+    let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
+    Path::new(&manifest_dir)
+        .ancestors()
+        .find(|dir| dir.join("third-party/libspdm").is_dir())
+        .expect("Unable to find the SPDM-Utils workspace root")
+        .display()
+        .to_string()
+}
+
+fn emit_with_platform_lib(platform_lib: &str) {
     // The cargo:rustc-link-lib instruction doesn't support
     // start-group/end-group so pass the linker arguments manually.
     println!("cargo:rustc-link-arg=-Wl,--start-group");
@@ -35,7 +71,7 @@ pub fn emit() {
     println!("cargo:rustc-link-arg=-lmemlib");
     println!("cargo:rustc-link-arg=-lmalloclib");
     println!("cargo:rustc-link-arg=-ldebuglib");
-    println!("cargo:rustc-link-arg=-lplatform_lib");
+    println!("cargo:rustc-link-arg=-l{platform_lib}");
     println!("cargo:rustc-link-arg=-lssl");
     println!("cargo:rustc-link-arg=-lcrypto");
     println!("cargo:rustc-link-arg=-lcryptlib_openssl");
@@ -59,11 +95,12 @@ pub fn emit() {
 
     println!("cargo:rustc-link-arg=-Wl,--end-group");
 
-    // This file is included from build scripts of packages one directory
-    // level below the workspace root.
-    let workspace_root = format!("{}/..", env!("CARGO_MANIFEST_DIR"));
+    let workspace_root = workspace_root();
 
-    if let Ok(sysroot) = env::var("STAGING_DIR") {
+    println!("cargo:rerun-if-env-changed=LIBSPDM_LIB_DIR");
+    if let Ok(lib_dir) = env::var("LIBSPDM_LIB_DIR") {
+        println!("cargo:rustc-link-search={lib_dir}");
+    } else if let Ok(sysroot) = env::var("STAGING_DIR") {
         // Append the `STAGING_DIR` information, used for buildroot
         println!("cargo:rustc-link-search={sysroot}/usr/lib/");
     } else if env::var("STAGING_INCDIR").is_err() {

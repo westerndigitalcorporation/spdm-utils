@@ -1,8 +1,12 @@
 // Licensed under the Apache License, Version 2.0 or the MIT License.
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-// Copyright (C) 2022, Western Digital Corporation or its affiliates.
+// Copyright (C) 2026, Western Digital Corporation or its affiliates.
 
 //! The SPDM-Utils requester and responder logic.
+//!
+//! This is used by the `spdm_utils` binary and by the fuzzing harnesses
+//! (see `fuzz/`), so that the fuzzers exercise the same code paths as
+//! the binary.
 
 // All unsafe FFI operations are confined to the `libspdm` and
 // `spdm-transports` crates.
