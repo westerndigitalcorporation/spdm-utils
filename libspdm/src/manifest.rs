@@ -5,9 +5,9 @@
 use crate::libspdm_rs;
 use crate::libspdm_rs::LIBSPDM_MAX_MEASUREMENT_RECORD_SIZE;
 use crate::spdm::SpdmContext;
-use core::slice::from_raw_parts;
 use minicbor::bytes::ByteSlice;
 use minicbor::data::{Tag, Tagged};
+use minicbor::decode::Error;
 use minicbor_derive::{CborLen, Decode, Encode};
 use std::fs::File;
 use std::io::Read;
@@ -457,101 +457,121 @@ const DIGESTS: u8 = RAW_BIT_STREAM - 1;
 /// mapping SHOULD be applied according to Table 7."
 ///
 /// This function will parse a Concise Evidence Binding manifest and replace
-/// the `spdm-indirect` entries with measurements.
+/// the `spdm-indirect` entries with measurements fetched from the
+/// responder. The measurement records are stored in `records`, which the
+/// returned manifest borrows from.
 pub fn generate_direct_manifest<'a>(
     context: &SpdmContext,
     slot_id: u8,
     measurement_manifest: &'a [u8],
+    records: &'a mut Vec<(u8, Vec<u8>)>,
 ) -> Result<SpdmToc<'a>, minicbor::decode::Error> {
     let mut spdm_toc: SpdmToc<'a> = minicbor::decode(measurement_manifest)?;
-    let ce_ev_triples = &mut spdm_toc
-        .value_mut()
-        .tagged_evidence
-        .first_mut()
-        .unwrap()
-        .value_mut()
-        .ce_ev_triples;
-    let measurement_maps = &mut ce_ev_triples.ce_membership_triples[0].1;
 
-    for measurement_map in measurement_maps {
+    records.clear();
+
+    // Fetch the indirect measurements first, so that the manifest can
+    // borrow the records.
+    for measurement_map in &spdm_toc
+        .value()
+        .tagged_evidence
+        .first()
+        .ok_or_else(|| Error::message("No first tagged_evidence"))?
+        .value()
+        .ce_ev_triples
+        .ce_membership_triples
+        .first()
+        .ok_or_else(|| Error::message("No first ce_membership_triples"))?
+        .1
+    {
         if let Some(measurement_index) = measurement_map.mval.spdm_indirect {
             let mut measurement_record = [0; LIBSPDM_MAX_MEASUREMENT_RECORD_SIZE as usize];
-            let (dmtf_spec_measure_type, _measurement_record_length) = context
+            let (dmtf_spec_measure_type, measurement_record_length) = context
                 .get_measurement(
                     slot_id,
                     true,
                     measurement_index.index[0] as u32,
                     &mut measurement_record,
                 )
-                .unwrap();
+                .map_err(|e| Error::message(format!("Failed to get the measurement: 0x{e:x}")))?;
+            let length = (measurement_record_length as usize).min(measurement_record.len());
 
-            let measurement_offset =
-                core::mem::size_of::<libspdm_rs::spdm_measurement_block_dmtf_t>();
-            let measurement_block =
-                &measurement_record as *const _ as *const libspdm_rs::spdm_measurement_block_dmtf_t;
-            let measurement_size = unsafe {
-                (*measurement_block)
-                    .measurement_block_dmtf_header
-                    .dmtf_spec_measurement_value_size
-            };
-
-            match dmtf_spec_measure_type {
-                0..=DIGESTS => {
-                    // digests
-                    let msg_buf = unsafe {
-                        from_raw_parts(
-                            measurement_block.add(1) as *const u8,
-                            measurement_size.min(LIBSPDM_MAX_MEASUREMENT_RECORD_SIZE as u16)
-                                as usize,
-                        )
-                    };
-                    let hash_algo = context.get_base_hash_algo(slot_id).unwrap().0;
-                    measurement_map.mval.digest = Some((hash_algo as i64, msg_buf.into()));
-                }
-                DEBUG_INFORMATION => {
-                    let msg_buf = unsafe {
-                        from_raw_parts(
-                            measurement_block.add(1) as *const u8,
-                            measurement_size.min(LIBSPDM_MAX_MEASUREMENT_RECORD_SIZE as u16)
-                                as usize,
-                        )
-                    };
-                    measurement_map.mval.raw_value = Some(Tagged::new(msg_buf.into()));
-                }
-                VERSION => {
-                    let msg_buf = unsafe {
-                        from_raw_parts(
-                            measurement_block.add(1) as *const u8,
-                            measurement_size.min(LIBSPDM_MAX_MEASUREMENT_RECORD_SIZE as u16)
-                                as usize,
-                        )
-                    };
-                    measurement_map.mval.version = Some(std::str::from_utf8(msg_buf).unwrap());
-                }
-                SVN => {
-                    let value = measurement_record[measurement_offset] as i64
-                        | ((measurement_record[measurement_offset + 1] as i64) << 8)
-                        | ((measurement_record[measurement_offset + 2] as i64) << 16)
-                        | ((measurement_record[measurement_offset + 3] as i64) << 24);
-
-                    measurement_map.mval.svn = Some(Tagged::<552, i64>::new(value));
-                }
-                RAW_BIT_STREAM | 0xFF => {
-                    // raw-value
-                    let msg_buf = unsafe {
-                        from_raw_parts(
-                            measurement_block.add(1) as *const u8,
-                            measurement_size.min(LIBSPDM_MAX_MEASUREMENT_RECORD_SIZE as u16)
-                                as usize,
-                        )
-                    };
-                    measurement_map.mval.raw_value = Some(Tagged::new(msg_buf.into()));
-                }
-                _ => {}
-            }
-
-            measurement_map.mval.spdm_indirect = None;
+            records.push((
+                dmtf_spec_measure_type,
+                measurement_record[..length].to_vec(),
+            ));
         }
+    }
+
+    const VALUE_OFFSET: usize = core::mem::size_of::<libspdm_rs::spdm_measurement_block_dmtf_t>();
+    const VALUE_SIZE_OFFSET: usize = core::mem::offset_of!(
+        libspdm_rs::spdm_measurement_block_dmtf_t,
+        measurement_block_dmtf_header
+    ) + core::mem::offset_of!(
+        libspdm_rs::spdm_measurement_block_dmtf_header_t,
+        dmtf_spec_measurement_value_size
+    );
+
+    let measurement_maps = &mut spdm_toc
+        .value_mut()
+        .tagged_evidence
+        .first_mut()
+        .ok_or_else(|| Error::message("No first tagged_evidence"))?
+        .value_mut()
+        .ce_ev_triples
+        .ce_membership_triples
+        .first_mut()
+        .ok_or_else(|| Error::message("No first ce_membership_triples"))?
+        .1;
+    let mut records = records.iter();
+
+    for measurement_map in measurement_maps {
+        if measurement_map.mval.spdm_indirect.is_none() {
+            continue;
+        }
+        let (dmtf_spec_measure_type, record) = records.next().unwrap();
+
+        let value_size = record
+            .get(VALUE_SIZE_OFFSET..VALUE_SIZE_OFFSET + 2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)
+            .ok_or_else(|| Error::message("Measurement block too short"))?;
+        let value: &'a [u8] = record
+            .get(VALUE_OFFSET..VALUE_OFFSET + value_size)
+            .ok_or_else(|| Error::message("Measurement value larger than the measurement block"))?;
+
+        match *dmtf_spec_measure_type {
+            0..=DIGESTS => {
+                let hash_algo = context
+                    .get_base_hash_algo(slot_id)
+                    .map_err(|e| {
+                        Error::message(format!("Failed to get the hash algorithm: 0x{e:x}"))
+                    })?
+                    .0;
+                measurement_map.mval.digest = Some((hash_algo as i64, value.into()));
+            }
+            DEBUG_INFORMATION => {
+                measurement_map.mval.raw_value = Some(Tagged::new(value.into()));
+            }
+            VERSION => {
+                let version = std::str::from_utf8(value)
+                    .map_err(|_| Error::message("The version measurement isn't UTF-8"))?;
+                measurement_map.mval.version = Some(version);
+            }
+            SVN => {
+                let svn = value
+                    .get(..4)
+                    .ok_or_else(|| Error::message("SVN measurement too short"))?;
+                let value = u32::from_le_bytes([svn[0], svn[1], svn[2], svn[3]]) as i64;
+                measurement_map.mval.svn = Some(Tagged::<552, i64>::new(value));
+            }
+            RAW_BIT_STREAM | 0xFF => {
+                // raw-value
+                measurement_map.mval.raw_value = Some(Tagged::new(value.into()));
+            }
+            _ => {}
+        }
+
+        measurement_map.mval.spdm_indirect = None;
     }
 
     Ok(spdm_toc)
