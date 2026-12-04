@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright (C) 2022, Western Digital Corporation or its affiliates.
 
+//! Requester and responder setup shared by the `spdm_utils` binary and the
+//! fuzzing harnesses.
+
 use crate::*;
 use libspdm::responder::{self, CertModel};
 use libspdm::spdm::{SpdmContext, SpdmSessionInfo};

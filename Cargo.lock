@@ -1221,6 +1221,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "spdm-fuzz-harness"
+version = "1.0.0"
+dependencies = [
+ "libspdm",
+ "libspdm-sys",
+ "nix 0.29.0",
+ "spdm-transports",
+ "spdm-utils",
+]
+
+[[package]]
 name = "spdm-transports"
 version = "1.0.0"
 dependencies = [
