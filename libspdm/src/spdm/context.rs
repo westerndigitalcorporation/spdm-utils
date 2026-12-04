@@ -122,6 +122,92 @@ pub unsafe fn setup_transport_layer(
     setup_transport_layer_impl(context, trans, libspdm_max_spdm_msg_size, &mut None)
 }
 
+/// `LIBSPDM_STATUS_INVALID_MSG_SIZE` as a full libspdm status.
+const STATUS_INVALID_MSG_SIZE: u32 = 0x8001_0000 | LIBSPDM_STATUS_INVALID_MSG_SIZE;
+
+unsafe extern "C" fn pci_doe_decode_message(
+    spdm_context: *mut c_void,
+    session_id: *mut *mut u32,
+    is_app_message: *mut bool,
+    is_request_message: bool,
+    transport_message_size: usize,
+    transport_message: *mut c_void,
+    message_size: *mut usize,
+    message: *mut *mut c_void,
+) -> libspdm_return_t {
+    if transport_message_size < core::mem::size_of::<pci_doe_data_object_header_t>() + 1 {
+        return STATUS_INVALID_MSG_SIZE;
+    }
+    unsafe {
+        libspdm_transport_pci_doe_decode_message(
+            spdm_context,
+            session_id,
+            is_app_message,
+            is_request_message,
+            transport_message_size,
+            transport_message,
+            message_size,
+            message,
+        )
+    }
+}
+
+unsafe extern "C" fn mctp_decode_message(
+    spdm_context: *mut c_void,
+    session_id: *mut *mut u32,
+    is_app_message: *mut bool,
+    is_request_message: bool,
+    transport_message_size: usize,
+    transport_message: *mut c_void,
+    message_size: *mut usize,
+    message: *mut *mut c_void,
+) -> libspdm_return_t {
+    if transport_message_size < core::mem::size_of::<mctp_message_header_t>() + 1 {
+        return STATUS_INVALID_MSG_SIZE;
+    }
+    unsafe {
+        libspdm_transport_mctp_decode_message(
+            spdm_context,
+            session_id,
+            is_app_message,
+            is_request_message,
+            transport_message_size,
+            transport_message,
+            message_size,
+            message,
+        )
+    }
+}
+
+unsafe extern "C" fn storage_decode_message(
+    spdm_context: *mut c_void,
+    session_id: *mut *mut u32,
+    is_app_message: *mut bool,
+    is_request_message: bool,
+    transport_message_size: usize,
+    transport_message: *mut c_void,
+    message_size: *mut usize,
+    message: *mut *mut c_void,
+) -> libspdm_return_t {
+    if transport_message_size
+        < core::mem::size_of::<libspdm_storage_transport_virtual_header_t>() + 1
+    {
+        return STATUS_INVALID_MSG_SIZE;
+    }
+    unsafe {
+        libspdm_transport_storage_decode_message(
+            spdm_context,
+            session_id,
+            is_app_message,
+            is_request_message,
+            transport_message_size,
+            transport_message,
+            message_size,
+            message,
+        )
+    }
+}
+
 fn setup_transport_layer_impl(
     context: *mut c_void,
     trans: TransportLayer,
@@ -139,7 +225,7 @@ fn setup_transport_layer_impl(
                     LIBSPDM_PCI_DOE_TRANSPORT_HEADER_SIZE,
                     LIBSPDM_PCI_DOE_TRANSPORT_TAIL_SIZE,
                     Some(libspdm_transport_pci_doe_encode_message),
-                    Some(libspdm_transport_pci_doe_decode_message),
+                    Some(pci_doe_decode_message),
                 )
             };
         }
@@ -152,7 +238,7 @@ fn setup_transport_layer_impl(
                     LIBSPDM_MCTP_TRANSPORT_HEADER_SIZE,
                     LIBSPDM_MCTP_TRANSPORT_TAIL_SIZE,
                     Some(libspdm_transport_mctp_encode_message),
-                    Some(libspdm_transport_mctp_decode_message),
+                    Some(mctp_decode_message),
                 )
             };
         }
@@ -164,7 +250,7 @@ fn setup_transport_layer_impl(
                     LIBSPDM_STORAGE_TRANSPORT_HEADER_SIZE,
                     LIBSPDM_STORAGE_TRANSPORT_TAIL_SIZE,
                     Some(libspdm_transport_storage_encode_message),
-                    Some(libspdm_transport_storage_decode_message),
+                    Some(storage_decode_message),
                 )
             };
         }
