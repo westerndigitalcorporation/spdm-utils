@@ -834,6 +834,21 @@ pub fn register_encap_flow_handler(cntx: &SpdmContext) {
 
 /// # Summary
 ///
+/// Receive a single request and send the response.
+///
+/// # Returns
+///
+/// Ok(()) on success, Err(ret) with the libspdm status on failure
+pub fn dispatch_message(cntx: &SpdmContext) -> Result<(), u32> {
+    let status = unsafe { libspdm_responder_dispatch_message(cntx.as_ptr()) };
+    if LibspdmReturnStatus::libspdm_status_is_error(status) {
+        return Err(status);
+    }
+    Ok(())
+}
+
+/// # Summary
+///
 /// Starts the responders response-loop. Will initially wait for a request from
 /// requestor.
 ///
