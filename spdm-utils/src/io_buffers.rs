@@ -13,7 +13,7 @@ static RECEIVE_BUFFER: Lazy<Mutex<IoBuffer>> = Lazy::new(|| Mutex::new(None));
 pub fn libspdm_setup_io_buffers(
     context: &libspdm::spdm::SpdmContext,
     send_recv_len: usize,
-    libsdpm_buff_len: usize,
+    libspdm_buff_len: usize,
 ) -> Result<(), ()> {
     // NVMe requires page aligned buffers
     if !send_recv_len.is_multiple_of(page_size::get()) {
@@ -40,8 +40,8 @@ pub fn libspdm_setup_io_buffers(
     *(RECEIVE_BUFFER.lock().unwrap()) = Some((buffer_recv.0, buffer_recv.1));
 
     context.register_device_buffer(
-        libsdpm_buff_len as u32,
-        libsdpm_buff_len as u32,
+        libspdm_buff_len as u32,
+        libspdm_buff_len as u32,
         Some(acquire_sender_buffer),
         Some(release_sender_buffer),
         Some(acquire_receiver_buffer),
