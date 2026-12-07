@@ -8,6 +8,10 @@
 //! (which is generated from here) or the README
 //!
 
+// All unsafe FFI operations are confined to the `libspdm` and
+// `spdm-transports` crates.
+#![forbid(unsafe_code)]
+
 use clap::{Parser, Subcommand};
 use futures::future::join_all;
 use libspdm::libspdm_rs::*;
