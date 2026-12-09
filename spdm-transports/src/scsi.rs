@@ -746,6 +746,34 @@ pub fn cmd_scsi_get_sec_info(path: &String) -> Result<(), Errno> {
 
 /// # Summary
 ///
+/// Query the device for the SPDM Storage Discovery descriptor (DSP0286)
+/// and log the supported operations/capabilities.
+///
+/// # Parameter
+///
+/// * `path`: Path to the block/character device
+///
+/// # Returns
+///
+/// Ok(()) on success, Err(Errno) on failure
+pub fn cmd_scsi_get_spdm_discovery(path: &String) -> Result<(), Errno> {
+    let dev = BlkDev::new(path, OFlag::O_RDWR)?;
+    let mut cmd = SgCmd::gen_spdm_discovery(0)?;
+
+    if let Some(fd) = &dev.fd {
+        info!("Sending SPDM Discovery Message (IF_RECV)\n");
+        cmd.scsi_cmd_exec(*fd)?;
+    } else {
+        return Err(Errno::ENXIO);
+    }
+
+    storage_standards::print_spdm_storage_discovery(&cmd.dxferp)?;
+
+    Ok(())
+}
+
+/// # Summary
+///
 /// Generate a command to get basic device information from the device pointed
 /// to by @path, then print the information returned.
 ///
