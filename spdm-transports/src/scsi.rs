@@ -630,7 +630,11 @@ pub fn cmd_scsi_get_sec_info(path: &String) -> Result<(), Errno> {
     // The actual buffer has a fixed length much larger
     let bufsz = 256;
     // 2. Generate command
-    let mut cmd = SgCmd::gen_security_protocols_list(0, SG_DXFER_FROM_DEV, bufsz)?;
+    let mut cmd = SgCmd::gen_security_protocols_list(
+        SCSI_SEC_IN_OUT_CDB_LEN as u8,
+        SG_DXFER_FROM_DEV,
+        bufsz,
+    )?;
     // 3. Execute CMD
     if let Some(fd) = &dev.fd {
         if let Err(e) = cmd.scsi_cmd_exec(*fd) {
@@ -766,7 +770,7 @@ unsafe extern "C" fn scsi_send_message(
             // 2. Generate Request Header
             let header_len = LIBSPDM_STORAGE_TRANSPORT_HEADER_SIZE as usize;
             let mut cmd = SgCmd::gen_libspdm_request(
-                0,
+                SCSI_SEC_IN_OUT_CDB_LEN as u8,
                 SG_DXFER_TO_DEV,
                 message_size,
                 SG_BUF_MAX_SIZE,
@@ -834,7 +838,7 @@ unsafe extern "C" fn scsi_receive_message(
             info!("Sending SCSI SECURITY_IN SPDM Command (receive response)");
             // 2. Generate Response Header
             let mut cmd = SgCmd::gen_libspdm_response(
-                0,
+                SCSI_SEC_IN_OUT_CDB_LEN as u8,
                 SG_DXFER_FROM_DEV,
                 SG_BUF_MAX_SIZE,
                 message,
