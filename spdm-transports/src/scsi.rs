@@ -660,6 +660,59 @@ impl SgCmd {
 
 /// # Summary
 ///
+/// Parse and pretty-print the Supported Security Protocols list returned by the
+/// device (SFSC Table 27 - Supported security protocols). Returns whether
+/// DMTF SPDM (0xE8) is supported.
+///
+/// # Parameter
+///
+/// * `dxferp`: Data transfer buffer containing the Security Protocol Information response
+/// * `bufsz`: Maximum buffer size
+/// * `path`: Device path for diagnostic logging
+///
+/// # Returns
+///
+/// Ok(true) if SPDM (0xE8) is supported, Ok(false) if not, or Err(Errno) on invalid data
+pub fn print_security_protocols(dxferp: &[u8], bufsz: u32, path: &str) -> Result<bool, Errno> {
+    let sec_prot_list_len: u16 = u16::from_be_bytes(
+        dxferp[6..=7]
+            .try_into()
+            .expect("failed to split slice into constant size array"),
+    );
+
+    info!("--- Security Info List ---");
+    info!("  Length of Security Protocol List: {}", sec_prot_list_len);
+    // As per SFCR: Table 27 — Supported security protocols SECURITY PROTOCOL
+    // IN parameter data protocol list starts at offset 8...N, where N
+    // indicates the total length, in bytes, N = sec_prot_list_len
+    // bufsz - 8 => the remaining bytes in this header
+    assert!((sec_prot_list_len as u32) < bufsz - 8);
+    // If `SUPPORTED SECURITY PROTOCOL` is supported, this length shall be
+    // greater than 0.
+    assert!(sec_prot_list_len > 0);
+
+    if sec_prot_list_len <= 1 {
+        warn!("No security protocols supported by: {}", path);
+    }
+    let mut spdm_support = false;
+    for i in 0..sec_prot_list_len {
+        let sec_prot = dxferp[(8 + i) as usize];
+        if let Ok(sec_prot_enum) = SpcSecurityProtocols::try_from(sec_prot) {
+            info!("  {:?} (0x{:02x}) - Supported", sec_prot_enum, sec_prot);
+            if sec_prot_enum == SpcSecurityProtocols::DmtfSpdm {
+                spdm_support = true;
+            }
+        } else {
+            info!("  0x{:02x} - Supported", sec_prot);
+        }
+    }
+    info!("--- End of Security Information List ---");
+
+    Ok(spdm_support)
+}
+
+/// # Summary
+///
 /// Generate a command to request a list of supported security protocols by the
 /// device. We check for SPDM support.
 ///
@@ -705,36 +758,7 @@ pub fn cmd_scsi_get_sec_info(path: &String) -> Result<(), Errno> {
         return Err(Errno::ENXIO);
     }
 
-    let sec_prot_list_len: u16 = u16::from_be_bytes(
-        cmd.dxferp[6..=7]
-            .try_into()
-            .expect("failed to split slice into constant size array"),
-    );
-
-    info!("--- Security Info List ---");
-    info!("  Length of Security Protocol List: {}", sec_prot_list_len);
-    // As per SFCR: Table 27 — Supported security protocols SECURITY PROTOCOL
-    // IN parameter data protocol list starts at offset 8...N, where N
-    // indicates the total length, in bytes, N = sec_prot_list_len
-    // bufsz - 8 => the remaining bytes in this header
-    assert!((sec_prot_list_len as u32) < bufsz - 8);
-    // If `SUPPORTED SECURITY PROTOCOL` is supported, this length shall be
-    // greater than 0.
-    assert!(sec_prot_list_len > 0);
-
-    if sec_prot_list_len <= 1 {
-        warn!("No security protocols supported by: {:?}", path);
-    }
-    let mut spdm_support = false;
-    for i in 0..sec_prot_list_len {
-        if let Ok(sec_prot) = SpcSecurityProtocols::try_from(cmd.dxferp[(8 + i) as usize]) {
-            info!("  {:?}  - Supported", sec_prot);
-            if sec_prot == SpcSecurityProtocols::DmtfSpdm {
-                spdm_support = true;
-            }
-        }
-    }
-    info!("--- End of Security Information List ---");
+    let spdm_support = print_security_protocols(&cmd.dxferp, bufsz, path)?;
 
     if !spdm_support {
         // Device does not support SPDM
