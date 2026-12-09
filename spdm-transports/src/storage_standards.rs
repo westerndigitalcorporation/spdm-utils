@@ -87,6 +87,8 @@ impl TryFrom<u8> for SpcSecurityProtocols {
     }
 }
 
+use nix::errno::Errno;
+
 /// Read the SPDM storage transport virtual header (DSP0286) from `buf`.
 ///
 /// Returns (`security_protocol`, `security_protocol_specific`), the
@@ -94,4 +96,63 @@ impl TryFrom<u8> for SpcSecurityProtocols {
 pub fn storage_transport_virtual_header(buf: &[u8]) -> (u8, u16) {
     assert!(buf.len() >= 3);
     (buf[0], u16::from_le_bytes([buf[1], buf[2]]))
+}
+
+/// # Summary
+///
+/// Pretty prints available SPDM features from an SPDM Storage Discovery response
+/// (DSP0286).
+///
+/// # Parameter
+///
+/// * `dptr`: Buffer containing the Discovery response
+///
+/// # Returns
+///
+/// Ok(()) on success, or Err(Errno::ENOTSUP) if mandatory features are missing
+pub fn print_spdm_storage_discovery(dptr: &[u8]) -> Result<(), Errno> {
+    if dptr.len() < 32 {
+        error!("SPDM Storage Discovery response buffer too small");
+        return Err(Errno::EINVAL);
+    }
+
+    info!("--- SPDM Storage Discovery Start ---");
+
+    let data_len = u16::from_be_bytes(dptr[..2].try_into().unwrap());
+    let storage_binding_version = u16::from_be_bytes(dptr[2..4].try_into().unwrap());
+    let max_connection_id = dptr[4] & 0b11;
+    let supported_operations = dptr[8];
+
+    info!(" Available bytes in SPDM Storage Data: {:}", data_len);
+    info!(" Storage Binding Version: 0x{:x}", storage_binding_version);
+    info!(" Max num connections: {:}", max_connection_id);
+    if max_connection_id == 0 {
+        info!("     - A value of 0 indicates 1 connection");
+    }
+    info!(" Supported Operations:");
+
+    if supported_operations & (1 << SpdmStorageOperationCodes::Discovery as u8) != 0 {
+        info!("     StorageDiscovery - Supported");
+    } else {
+        error!("    Device does not support mandatory StorageDiscovery");
+        return Err(Errno::ENOTSUP);
+    }
+
+    if supported_operations & (1 << SpdmStorageOperationCodes::Message as u8) != 0 {
+        info!("     StorageMessage - Supported");
+    } else {
+        error!("    Device does not support mandatory StorageMessage");
+        return Err(Errno::ENOTSUP);
+    }
+
+    if supported_operations & (1 << SpdmStorageOperationCodes::PendingInfo as u8) != 0 {
+        info!("     StoragePendingInfo - Supported");
+    }
+    if supported_operations & (1 << SpdmStorageOperationCodes::SecMessage as u8) != 0 {
+        info!("     StorageSecMessage - Supported");
+    }
+
+    info!("--- SPDM Storage Discovery Response End ---");
+
+    Ok(())
 }
