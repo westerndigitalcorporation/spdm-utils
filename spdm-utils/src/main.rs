@@ -888,6 +888,12 @@ async fn main() -> Result<(), ()> {
                 }
                 return Err(());
             }
+            if let Err(e) = scsi::cmd_scsi_get_spdm_discovery(&cli.blk_dev_path.clone().unwrap()) {
+                if e == Errno::ENOTSUP {
+                    error!("SPDM Storage Discovery is not supported by this device");
+                }
+                return Err(());
+            }
             scsi::register_device(&cntx, &cli.blk_dev_path.clone().unwrap())?;
         }
 
