@@ -21,6 +21,7 @@ use nix::libc::ioctl;
 use nix::sys::stat::{Mode, SFlag, stat};
 use nix::unistd::close;
 use once_cell::sync::Lazy;
+use scsir::command::sense::{MAX_SENSE_BUFFER_LENGTH, SenseData};
 use std::path::Path;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 use std::sync::Mutex;
@@ -494,6 +495,16 @@ impl SgCmd {
             || ((self.io_hdr.driver_status & SG_DRIVER_STATUS_MASK != 0)
                 && (self.io_hdr.driver_status & SG_DRIVER_STATUS_MASK != SG_DRIVER_SENSE))
         {
+            error!(
+                "SCSI command failed: status=0x{:02x}, host_status=0x{:04x}, driver_status=0x{:04x}, resid={}, duration={}ms",
+                self.io_hdr.status,
+                self.io_hdr.host_status,
+                self.io_hdr.driver_status,
+                self.io_hdr.resid,
+                self.io_hdr.duration,
+            );
+            self.log_sense_error();
+
             if self.io_hdr.host_status == SG_DID_TIME_OUT {
                 error!("SCSI command failed (timeout)");
                 return Err(Errno::ETIMEDOUT);
@@ -508,6 +519,38 @@ impl SgCmd {
                 .expect("unexpected overflow converting i32 to u32");
         }
         Ok(())
+    }
+
+    /// Parse and log SCSI sense data on error.
+    fn log_sense_error(&self) {
+        let len = self.io_hdr.sb_len_wr as usize;
+        if len == 0 {
+            return;
+        }
+        let mut raw_sb = [0u8; MAX_SENSE_BUFFER_LENGTH];
+        let parse_len = len.min(self.sbp.len()).min(MAX_SENSE_BUFFER_LENGTH);
+        raw_sb[..parse_len].copy_from_slice(&self.sbp[..parse_len]);
+
+        match SenseData::parse(&raw_sb, parse_len) {
+            SenseData::Fixed(f) => {
+                error!(
+                    "SCSI Sense: {:?} - {} (ASC/ASCQ: 0x{:04x})",
+                    f.sense_key, f.additional_sense_code, *f.additional_sense_code
+                );
+            }
+            SenseData::Descriptor(d) => {
+                error!(
+                    "SCSI Sense: {:?} - {} (ASC/ASCQ: 0x{:04x})",
+                    d.sense_key, d.additional_sense_code, *d.additional_sense_code
+                );
+            }
+            SenseData::Raw(raw) => {
+                error!("SCSI Sense (raw bytes): {:02x?}", raw);
+            }
+            SenseData::None => {
+                debug!("No SCSI sense detected");
+            }
+        }
     }
 
     /// # Summary
