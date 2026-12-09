@@ -11,6 +11,7 @@
 use crate::io_buffers;
 use crate::raw::*;
 use crate::storage_standards;
+use crate::storage_standards::SpdmStorageOperationCodes;
 use core::ffi::c_void;
 use core::ptr;
 use libspdm::libspdm_rs::*;
@@ -276,6 +277,52 @@ impl SgCmd {
 
         self.io_hdr.dxfer_len = aligned_len;
         self.bufsz = aligned_len;
+    }
+
+    fn gen_spdm_discovery(conn_id: u8) -> Result<SgCmd, Errno> {
+        let mut sg_cmd = SgCmd::new(
+            SCSI_SEC_IN_OUT_CDB_LEN as u8,
+            SG_DXFER_FROM_DEV,
+            SG_SECTOR_SIZE,
+        )?;
+
+        let mut transport_msg = vec![0_u8; 64];
+        let mut transport_message_len: usize = transport_msg.len();
+        let mut allocation_len = 64;
+
+        let rc = unsafe {
+            libspdm_transport_storage_encode_management_cmd(
+                u8::try_from(LIBSPDM_STORAGE_CMD_DIRECTION_IF_RECV).unwrap(),
+                SpdmStorageOperationCodes::Discovery as u8,
+                conn_id,
+                &mut transport_message_len,
+                &mut allocation_len,
+                transport_msg.as_mut_ptr() as *mut c_void,
+            )
+        };
+
+        if !libspdm::spdm::LibspdmReturnStatus::libspdm_status_is_success(rc) {
+            panic!("libspdm failed to encode transport: {:x}", rc);
+        }
+
+        let (security_protocol, spsp) =
+            storage_standards::storage_transport_virtual_header(&transport_msg);
+        // Setup Security In command for SPDM Discovery
+        // OpCode
+        sg_cmd.cmdp[0] = CmdType::SecurityProtocolIn.into();
+        // Security Protocol
+        sg_cmd.cmdp[1] = security_protocol;
+        sg_cmd.cmdp[2..=3].copy_from_slice(&spsp.to_be_bytes());
+        sg_cmd.cmdp[4] = 0x00;
+        sg_cmd.cmdp[5] = 0x00;
+
+        let aligned_len = (allocation_len as u32).div_ceil(SG_SECTOR_SIZE) * SG_SECTOR_SIZE;
+        sg_cmd.cmdp[6..=9].copy_from_slice(&aligned_len.to_be_bytes());
+        sg_cmd.cmdp[10] = 0x00;
+        sg_cmd.cmdp[11] = 0x00;
+
+        sg_cmd.finalise(aligned_len);
+        Ok(sg_cmd)
     }
 
     /// # Summary
