@@ -37,6 +37,7 @@ const SG_CDB_MAX_SIZE: u8 = 32;
 const SG_CDB_DEFAULT_SIZE: u8 = 16;
 const SG_CMD_TIMEOUT_MS: u32 = 30000;
 const SCSI_SEC_IN_OUT_CDB_LEN: usize = 12;
+const SG_SECTOR_SIZE: u32 = 512;
 
 // Sense Information
 const SG_SENSE_RESPONSE_CODE_MASK: u8 = 0x7F;
@@ -269,6 +270,14 @@ impl SgCmd {
         Ok(sg_cmd)
     }
 
+    fn finalise(&mut self, aligned_len: u32) {
+        // Upper limit, we shouldn't hit this
+        assert!(aligned_len <= SG_BUF_MAX_SIZE);
+
+        self.io_hdr.dxfer_len = aligned_len;
+        self.bufsz = aligned_len;
+    }
+
     /// # Summary
     ///
     /// Generate an Inquiry commands to retrieve basic information from the
@@ -377,10 +386,14 @@ impl SgCmd {
         let transfer_len: u32 = (msg_length - LIBSPDM_STORAGE_TRANSPORT_HEADER_SIZE as usize)
             .try_into()
             .unwrap();
-        sg_cmd.cmdp[6..=9].copy_from_slice(&transfer_len.to_be_bytes());
+        // ATA Trusted Send DMA via SATA to ATA transfers in units of sector
+        // size (512b). So keep the transfer length sector size aligned.
+        let aligned_len: u32 = transfer_len.div_ceil(SG_SECTOR_SIZE) * SG_SECTOR_SIZE;
+        sg_cmd.cmdp[6..=9].copy_from_slice(&aligned_len.to_be_bytes());
         sg_cmd.cmdp[10] = 0;
         sg_cmd.cmdp[11] = 0;
 
+        sg_cmd.finalise(aligned_len);
         Ok(sg_cmd)
     }
 
@@ -445,10 +458,14 @@ impl SgCmd {
         let allocation_len: u32 = (message_size - LIBSPDM_STORAGE_TRANSPORT_HEADER_SIZE as usize)
             .try_into()
             .unwrap();
-        sg_cmd.cmdp[6..=9].copy_from_slice(&allocation_len.to_be_bytes());
+        // ATA Trusted Receive DMA via SATA to ATA transfers in units of sector
+        // size (512b). So keep the transfer length sector size aligned.
+        let aligned_len: u32 = allocation_len.div_ceil(SG_SECTOR_SIZE) * SG_SECTOR_SIZE;
+        sg_cmd.cmdp[6..=9].copy_from_slice(&aligned_len.to_be_bytes());
         sg_cmd.cmdp[10] = 0;
         sg_cmd.cmdp[11] = 0;
 
+        sg_cmd.finalise(aligned_len);
         Ok(sg_cmd)
     }
 
