@@ -76,7 +76,7 @@ pub fn setup_capabilities(
             &data,
         );
 
-        let data: u8 = 0x00;
+        let data: u64 = 0x00;
         let _ = cntx.set_data(
             libspdm_data_type_t_LIBSPDM_DATA_CAPABILITY_RTT_US,
             &parameter,
