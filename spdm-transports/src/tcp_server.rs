@@ -121,7 +121,8 @@ unsafe extern "C" fn tcp_server_receive_message(
         stream,
         msg_buf,
         state.transport.expect("Transport layer was never set"),
-    );
+    )
+    .unwrap_or(0);
 
     if read_len == 0 {
         // when read() return 0, the two likely cases are:

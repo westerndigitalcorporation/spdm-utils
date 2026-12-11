@@ -13,6 +13,8 @@
 use crate::io_buffers;
 use crate::tcp_common;
 use core::ffi::c_void;
+use libspdm::libspdm_rs::{LIBSPDM_SEVERITY_ERROR, LIBSPDM_SOURCE_TRANSPORT};
+use libspdm::libspdm_status_construct;
 use libspdm::spdm::{LIBSPDM_MAX_SPDM_MSG_SIZE, TransportLayer};
 use std::net::TcpStream;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -114,11 +116,14 @@ unsafe extern "C" fn tcp_client_receive_message(
             .expect("Couldn't set read timeout");
     }
 
-    let read_len = tcp_common::read_message(
+    let Ok(read_len) = tcp_common::read_message(
         stream,
         msg_buf,
         state.transport.expect("Transport layer was never set"),
-    );
+    ) else {
+        warn!("No response from the server in {:?}", timeout);
+        return libspdm_status_construct!(LIBSPDM_SEVERITY_ERROR, LIBSPDM_SOURCE_TRANSPORT, 0x0001);
+    };
 
     if read_len == 0 {
         // when read() return 0, the two likely cases are:
