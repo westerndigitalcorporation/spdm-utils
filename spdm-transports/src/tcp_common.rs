@@ -65,6 +65,11 @@ pub struct TcpDeviceState {
     pub transport: Option<TransportLayer>,
 }
 
+/// The peer didn't send (all of) a message before the read timeout
+/// expired, see [`read_message`].
+#[derive(Debug)]
+pub struct TimedOut;
+
 /// # Summary
 ///
 /// Attaches the `TcpDeviceState` to the SPDM `context` via libspdm's
@@ -125,14 +130,14 @@ fn connection_dropped(e: &std::io::Error) -> bool {
 /// # Summary
 ///
 /// Reads exactly `buf.len()` bytes from `stream`. This may block until
-/// the buffer is filled, retrying interrupted reads and read timeout
-/// expiry.
+/// the buffer is filled, retrying interrupted reads. If a timeout is
+/// set this will return Err(TimedOut) on a time out.
 ///
 /// # Returns
 ///
 /// The number of bytes read. This will be less than `buf.len()` only if
 /// the peer closed the connection.
-fn read_full(mut stream: &TcpStream, buf: &mut [u8]) -> usize {
+fn read_full(mut stream: &TcpStream, buf: &mut [u8]) -> Result<usize, TimedOut> {
     let mut received = 0;
 
     while received < buf.len() {
@@ -141,10 +146,12 @@ fn read_full(mut stream: &TcpStream, buf: &mut [u8]) -> usize {
             Ok(0) => break,
             Ok(n) => received += n,
             Err(e)
-                if e.kind() == std::io::ErrorKind::Interrupted
-                    || e.kind() == std::io::ErrorKind::WouldBlock
+                if e.kind() == std::io::ErrorKind::WouldBlock
                     || e.kind() == std::io::ErrorKind::TimedOut =>
             {
+                return Err(TimedOut);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {
                 continue;
             }
             // The peer went away, tell the caller what we got
@@ -153,31 +160,34 @@ fn read_full(mut stream: &TcpStream, buf: &mut [u8]) -> usize {
         }
     }
 
-    received
+    Ok(received)
 }
 
 /// # Summary
 ///
-/// Reads a single chunk of a message from `stream` into `buf`, retrying
-/// interrupted reads and read timeout expiry.
+/// Reads a single chunk of a message from `stream` into `buf` retrying
+/// interrupted reads. If a timeout is set this will return Err(TimedOut)
+/// on a time out.
 ///
 /// # Returns
 ///
 /// The number of bytes read, a value of 0 indicates that the peer closed
 /// the connection. Note that this can return a partial message.
-fn read_partial(mut stream: &TcpStream, buf: &mut [u8]) -> usize {
+fn read_partial(mut stream: &TcpStream, buf: &mut [u8]) -> Result<usize, TimedOut> {
     loop {
         match stream.read(buf) {
-            Ok(n) => return n,
+            Ok(n) => return Ok(n),
             Err(e)
-                if e.kind() == std::io::ErrorKind::Interrupted
-                    || e.kind() == std::io::ErrorKind::WouldBlock
+                if e.kind() == std::io::ErrorKind::WouldBlock
                     || e.kind() == std::io::ErrorKind::TimedOut =>
             {
+                return Err(TimedOut);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {
                 continue;
             }
             // The peer went away
-            Err(e) if connection_dropped(&e) => return 0,
+            Err(e) if connection_dropped(&e) => return Ok(0),
             Err(e) => panic!("Failed to read from TCP stream: {:?}", e),
         }
     }
@@ -198,12 +208,12 @@ fn read_partial(mut stream: &TcpStream, buf: &mut [u8]) -> usize {
 /// # Panics
 ///
 /// Panics if the message is malformed or to large for `buf`.
-fn read_spdm_tcp_message(stream: &TcpStream, buf: &mut [u8]) -> usize {
+fn read_spdm_tcp_message(stream: &TcpStream, buf: &mut [u8]) -> Result<usize, TimedOut> {
     // Read the binding header first, it tells us the message size
-    let header_len = read_full(stream, &mut buf[..SPDM_TCP_HEADER_LEN]);
+    let header_len = read_full(stream, &mut buf[..SPDM_TCP_HEADER_LEN])?;
     if header_len < SPDM_TCP_HEADER_LEN {
         // The connection was closed before the whole header arrived
-        return 0;
+        return Ok(0);
     }
 
     // `payload_length` covers everything after the header
@@ -215,13 +225,13 @@ fn read_spdm_tcp_message(stream: &TcpStream, buf: &mut [u8]) -> usize {
     );
     assert!(message_len <= buf.len(), "message larger than buffer");
 
-    let rest_len = read_full(stream, &mut buf[SPDM_TCP_HEADER_LEN..message_len]);
+    let rest_len = read_full(stream, &mut buf[SPDM_TCP_HEADER_LEN..message_len])?;
     if rest_len != message_len - SPDM_TCP_HEADER_LEN {
         // The connection was closed before the whole message arrived
-        return 0;
+        return Ok(0);
     }
 
-    message_len
+    Ok(message_len)
 }
 
 /// # Summary
@@ -238,12 +248,12 @@ fn read_spdm_tcp_message(stream: &TcpStream, buf: &mut [u8]) -> usize {
 /// # Panics
 ///
 /// Panics if the message is malformed or to large for `buf`.
-fn read_doe_message(stream: &TcpStream, buf: &mut [u8]) -> usize {
+fn read_doe_message(stream: &TcpStream, buf: &mut [u8]) -> Result<usize, TimedOut> {
     // Read the data object header first, it tells us the message size
-    let header_len = read_full(stream, &mut buf[..DOE_HEADER_LEN]);
+    let header_len = read_full(stream, &mut buf[..DOE_HEADER_LEN])?;
     if header_len < DOE_HEADER_LEN {
         // The connection was closed before the whole header arrived
-        return 0;
+        return Ok(0);
     }
 
     // The length is stored in DW (4 byte words) and includes the header
@@ -257,13 +267,13 @@ fn read_doe_message(stream: &TcpStream, buf: &mut [u8]) -> usize {
     assert!(message_len >= DOE_HEADER_LEN, "malformed PCI DOE header");
     assert!(message_len <= buf.len(), "message larger than buffer");
 
-    let rest_len = read_full(stream, &mut buf[DOE_HEADER_LEN..message_len]);
+    let rest_len = read_full(stream, &mut buf[DOE_HEADER_LEN..message_len])?;
     if rest_len != message_len - DOE_HEADER_LEN {
         // The connection was closed before the whole message arrived
-        return 0;
+        return Ok(0);
     }
 
-    message_len
+    Ok(message_len)
 }
 
 /// # Summary
@@ -280,14 +290,14 @@ fn read_doe_message(stream: &TcpStream, buf: &mut [u8]) -> usize {
 /// # Panics
 ///
 /// Panics if the message is malformed or to large for `buf`.
-fn read_mctp_message(stream: &TcpStream, buf: &mut [u8]) -> usize {
+fn read_mctp_message(stream: &TcpStream, buf: &mut [u8]) -> Result<usize, TimedOut> {
     let ctx = MCTPSMBusContext::new(MCTP_SOURCE_ID, &MCTP_MSG_TYPES, &MCTP_VENDOR_IDS);
 
     // Read the SMBus header
-    let header_len = read_full(stream, &mut buf[..MCTP_HEADER_LEN]);
+    let header_len = read_full(stream, &mut buf[..MCTP_HEADER_LEN])?;
     if header_len < MCTP_HEADER_LEN {
         // The connection was closed before the whole header arrived
-        return 0;
+        return Ok(0);
     }
 
     // Calculate the total length of the packet
@@ -295,10 +305,10 @@ fn read_mctp_message(stream: &TcpStream, buf: &mut [u8]) -> usize {
     assert!(packet_len <= buf.len(), "message larger than buffer");
 
     // Read the rest of the packet
-    let rest_len = read_full(stream, &mut buf[MCTP_HEADER_LEN..packet_len]);
+    let rest_len = read_full(stream, &mut buf[MCTP_HEADER_LEN..packet_len])?;
     if rest_len != packet_len - MCTP_HEADER_LEN {
         // The connection was closed before the whole message arrived
-        return 0;
+        return Ok(0);
     }
 
     // Decode the packet
@@ -307,7 +317,7 @@ fn read_mctp_message(stream: &TcpStream, buf: &mut [u8]) -> usize {
     let message_len = payload.len() + 1;
     buf.copy_within(MCTP_HEADER_LEN..(MCTP_HEADER_LEN + message_len), 0);
 
-    message_len
+    Ok(message_len)
 }
 
 /// # Summary
@@ -320,12 +330,17 @@ fn read_mctp_message(stream: &TcpStream, buf: &mut [u8]) -> usize {
 ///
 /// The size of the message in bytes. A return value of 0 indicates that
 /// the peer closed the connection before a new message was received.
+/// Returns `Err(TimedOut)` the message wasn't received in time.
 ///
 /// # Panics
 ///
 /// Panics if the message is malformed, to large for `buf` or if the
 /// connection is closed mid-message.
-pub fn read_message(stream: &TcpStream, buf: &mut [u8], transport: TransportLayer) -> usize {
+pub fn read_message(
+    stream: &TcpStream,
+    buf: &mut [u8],
+    transport: TransportLayer,
+) -> Result<usize, TimedOut> {
     match transport {
         TransportLayer::Tcp => read_spdm_tcp_message(stream, buf),
         TransportLayer::Doe => read_doe_message(stream, buf),
