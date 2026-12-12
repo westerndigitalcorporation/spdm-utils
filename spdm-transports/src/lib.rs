@@ -22,6 +22,7 @@ pub mod raw {
 }
 
 pub mod io_buffers;
+pub mod memory;
 pub mod qemu_server;
 pub mod storage_standards;
 pub mod tcp_client;

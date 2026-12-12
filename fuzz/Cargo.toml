@@ -1,0 +1,33 @@
+[package]
+name = "spdm-utils-fuzz"
+description = "cargo-fuzz (libFuzzer) targets for the SPDM-Utils requester and responder"
+version = "0.0.0"
+publish = false
+edition = "2024"
+build = "build.rs"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+spdm-fuzz-harness = { path = "../fuzz-harness" }
+
+# Not part of the SPDM-Utils workspace, this is built by `cargo fuzz` with
+# sanitizer flags.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "responder"
+path = "fuzz_targets/responder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "requester"
+path = "fuzz_targets/requester.rs"
+test = false
+doc = false
+bench = false

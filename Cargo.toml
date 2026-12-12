@@ -1,6 +1,14 @@
 [workspace]
 resolver = "2"
-members = ["libspdm", "libspdm-sys", "spdm-transports", "spdm-utils"]
+members = [
+    "fuzz-harness",
+    "libspdm",
+    "libspdm-sys",
+    "spdm-transports",
+    "spdm-utils",
+]
+# The cargo-fuzz package is a standalone workspace, see fuzz/README.md
+exclude = ["fuzz"]
 default-members = ["libspdm", "spdm-utils"]
 
 # Clippy lints that we ignore
