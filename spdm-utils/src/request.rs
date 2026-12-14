@@ -51,6 +51,10 @@ pub fn setup_capabilities(
     aead_cipher_suites: u16,
 ) -> Result<(), ()> {
     {
+        if slot_id >= 8 {
+            return Err(());
+        }
+
         let parameter = libspdm_data_parameter_t::new_local(slot_id);
 
         let data: u32 = SPDM_GET_CAPABILITIES_REQUEST_FLAGS_CERT_CAP
@@ -235,7 +239,10 @@ pub fn setup_capabilities(
         let path = cert_path.as_path();
 
         let buffer_vec = match std::fs::read(path) {
-            Err(why) => panic!("couldn't open {}: {}", path.display(), why),
+            Err(why) => {
+                error!("couldn't open {}: {}", path.display(), why);
+                return Err(());
+            }
             Ok(data) => data,
         };
         let buffer = buffer_vec.as_slice();
@@ -246,7 +253,11 @@ pub fn setup_capabilities(
             return Err(());
         }
 
-        let data: u8 = slot_id + 1;
+        let data: u8 = if slot_id < 8 {
+            slot_id.saturating_add(1)
+        } else {
+            1
+        };
         if cntx
             .set_data(
                 libspdm_data_type_t_LIBSPDM_DATA_LOCAL_SUPPORTED_SLOT_MASK,
