@@ -479,8 +479,8 @@ impl SpdmContext {
         let context_ptr = cntx_ptr as *mut libspdm_rs::libspdm_context_t;
         let session_id_ptr = &mut session_info.session_id as *mut u32;
         let mut msg_size: usize = 0;
-        let mut msg: u8 = 0x00;
-        let msg_ptr_ptr = &mut (&mut msg as *mut _) as *mut *mut _ as *mut *mut c_void;
+        let mut msg_buf: *mut c_void = core::ptr::null_mut();
+        let msg_ptr_ptr = &mut msg_buf as *mut *mut c_void;
 
         let ret = unsafe {
             libspdm_rs::libspdm_acquire_sender_buffer(
@@ -494,7 +494,7 @@ impl SpdmContext {
         }
 
         // SAFETY: `context_ptr` is provided by libspdm and is `libspdm_context_t`
-        let context = unsafe { *context_ptr };
+        let context = unsafe { &*context_ptr };
 
         let transport_header_size: usize =
             context.local_context.capability.transport_header_size as usize;
@@ -508,7 +508,7 @@ impl SpdmContext {
         let spdm_version: u8 = unsafe { libspdm_rs::libspdm_get_connection_version(context_ptr) };
 
         unsafe {
-            let spdm_req = (*msg_ptr_ptr).add(transport_header_size);
+            let spdm_req = (msg_buf as *mut u8).add(transport_header_size);
             let spdm_req_ptr = spdm_req as *mut libspdm_rs::spdm_response_if_ready_request_t;
             (*spdm_req_ptr).header.spdm_version = spdm_version;
             (*spdm_req_ptr).header.request_response_code =
@@ -539,8 +539,8 @@ impl SpdmContext {
         }
 
         let mut response_size: usize = 0;
-        let mut response: u8 = 0x00;
-        let response_ptr_ptr = &mut (&mut response as *mut _) as *mut *mut _ as *mut *mut c_void;
+        let mut response_buf: *mut c_void = core::ptr::null_mut();
+        let response_ptr_ptr = &mut response_buf as *mut *mut c_void;
 
         unsafe {
             let ret = libspdm_rs::libspdm_acquire_receiver_buffer(
@@ -554,7 +554,7 @@ impl SpdmContext {
 
             assert!(response_size >= transport_header_size);
 
-            libspdm_rs::libspdm_zero_mem(*response_ptr_ptr, response_size);
+            libspdm_rs::libspdm_zero_mem(response_buf, response_size);
 
             let ret = libspdm_rs::libspdm_receive_spdm_response(
                 cntx_ptr as *mut libspdm_rs::libspdm_context_t,
@@ -570,9 +570,8 @@ impl SpdmContext {
             }
         }
 
-        let spdm_response_ptr =
-            unsafe { (*response_ptr_ptr) as *mut libspdm_rs::spdm_message_header_t };
-        // SAFETY: `spdm_response_ptr` is cast from `response_ptr_ptr` which is an u8 buffer
+        let spdm_response_ptr = response_buf as *mut libspdm_rs::spdm_message_header_t;
+        // SAFETY: `spdm_response_ptr` is cast from `response_buf` which is an u8 buffer
         let spdm_response = unsafe { *spdm_response_ptr };
 
         // The response header has been copied, the receiver buffer must be
