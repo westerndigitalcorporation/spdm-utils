@@ -8,7 +8,7 @@ use crate::tcg_concise_evidence_binding::check_tcg_dice_evidence_binding;
 use crate::*;
 use libspdm::libspdm_rs::libspdm_data_parameter_t;
 use libspdm::spdm::{LibspdmReturnStatus, SpdmContext, SpdmSessionInfo, get_local_certchain};
-use libspdm::{libspdm_status_code, libspdm_status_source};
+use libspdm::{libspdm_status_code, libspdm_status_construct, libspdm_status_source};
 use std::fs::OpenOptions;
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -655,7 +655,24 @@ pub fn prepare_request(
             unimplemented!()
         }
         RequestCode::RespondIfReady {} => {
-            return cntx.requester_respond_if_ready(session_info, 0);
+            let ret = cntx
+                .requester_respond_if_ready(session_info, 0)
+                .err()
+                .unwrap_or(0);
+
+            const LIBSPDM_STATUS_ERROR_PEER: u32 =
+                libspdm_status_construct!(LIBSPDM_SEVERITY_ERROR, LIBSPDM_SOURCE_CORE, 0x000a);
+
+            if LibspdmReturnStatus::libspdm_status_is_error(ret) {
+                if libspdm_status_source!(ret) == LIBSPDM_SOURCE_CORE
+                    && (libspdm_status_code!(ret) == spdm::LIBSPDM_STATUS_UNSUPPORTED_CAP
+                        || ret == LIBSPDM_STATUS_ERROR_PEER)
+                {
+                    error!("Responder does not support respond-if-ready capability");
+                    return Ok(());
+                }
+                return Err(ret);
+            }
         }
         RequestCode::Custom { value: _ } => {
             unimplemented!()
