@@ -967,6 +967,11 @@ async fn main() -> Result<(), ()> {
             aead_cipher_suites,
             use_psk_exchange,
         } => {
+            if slot_id >= 8 {
+                error!("Invalid slot_id, must be less then 8");
+                return Err(());
+            }
+
             request::setup_capabilities(
                 &cntx,
                 slot_id,
