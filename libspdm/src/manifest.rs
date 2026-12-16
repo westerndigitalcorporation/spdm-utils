@@ -479,20 +479,21 @@ pub fn generate_direct_manifest<'a>(
 
     records.clear();
 
-    // Fetch the indirect measurements first, so that the manifest can
-    // borrow the records.
-    for measurement_map in &spdm_toc
-        .value()
+    let measurement_maps = &mut spdm_toc
+        .value_mut()
         .tagged_evidence
-        .first()
+        .first_mut()
         .ok_or_else(|| Error::message("No first tagged_evidence"))?
-        .value()
+        .value_mut()
         .ce_ev_triples
         .ce_membership_triples
-        .first()
+        .first_mut()
         .ok_or_else(|| Error::message("No first ce_membership_triples"))?
-        .1
-    {
+        .1;
+
+    // Fetch the indirect measurements first, so that the manifest can
+    // borrow the records.
+    for measurement_map in measurement_maps.iter() {
         if let Some(measurement_index) = measurement_map.mval.spdm_indirect {
             let mut measurement_record = [0; LIBSPDM_MAX_MEASUREMENT_RECORD_SIZE as usize];
             let (dmtf_spec_measure_type, measurement_record_length) = context
@@ -512,17 +513,6 @@ pub fn generate_direct_manifest<'a>(
         }
     }
 
-    let measurement_maps = &mut spdm_toc
-        .value_mut()
-        .tagged_evidence
-        .first_mut()
-        .ok_or_else(|| Error::message("No first tagged_evidence"))?
-        .value_mut()
-        .ce_ev_triples
-        .ce_membership_triples
-        .first_mut()
-        .ok_or_else(|| Error::message("No first ce_membership_triples"))?
-        .1;
     let mut records = records.iter();
 
     for measurement_map in measurement_maps {
