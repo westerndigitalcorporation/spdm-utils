@@ -519,7 +519,9 @@ pub fn generate_direct_manifest<'a>(
         if measurement_map.mval.spdm_indirect.is_none() {
             continue;
         }
-        let (dmtf_spec_measure_type, record) = records.next().unwrap();
+        let (dmtf_spec_measure_type, record) = records
+            .next()
+            .ok_or_else(|| Error::message("Missing measurement record"))?;
 
         let value_size = record
             .get(VALUE_SIZE_OFFSET..VALUE_SIZE_OFFSET + 2)
