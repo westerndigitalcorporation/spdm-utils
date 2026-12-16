@@ -466,6 +466,15 @@ pub fn generate_direct_manifest<'a>(
     measurement_manifest: &'a [u8],
     records: &'a mut Vec<(u8, Vec<u8>)>,
 ) -> Result<SpdmToc<'a>, minicbor::decode::Error> {
+    const VALUE_OFFSET: usize = core::mem::size_of::<libspdm_rs::spdm_measurement_block_dmtf_t>();
+    const VALUE_SIZE_OFFSET: usize = core::mem::offset_of!(
+        libspdm_rs::spdm_measurement_block_dmtf_t,
+        measurement_block_dmtf_header
+    ) + core::mem::offset_of!(
+        libspdm_rs::spdm_measurement_block_dmtf_header_t,
+        dmtf_spec_measurement_value_size
+    );
+
     let mut spdm_toc: SpdmToc<'a> = minicbor::decode(measurement_manifest)?;
 
     records.clear();
@@ -502,15 +511,6 @@ pub fn generate_direct_manifest<'a>(
             ));
         }
     }
-
-    const VALUE_OFFSET: usize = core::mem::size_of::<libspdm_rs::spdm_measurement_block_dmtf_t>();
-    const VALUE_SIZE_OFFSET: usize = core::mem::offset_of!(
-        libspdm_rs::spdm_measurement_block_dmtf_t,
-        measurement_block_dmtf_header
-    ) + core::mem::offset_of!(
-        libspdm_rs::spdm_measurement_block_dmtf_header_t,
-        dmtf_spec_measurement_value_size
-    );
 
     let measurement_maps = &mut spdm_toc
         .value_mut()
