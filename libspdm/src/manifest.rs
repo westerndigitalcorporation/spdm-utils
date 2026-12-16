@@ -541,9 +541,6 @@ pub fn generate_direct_manifest<'a>(
                     .0;
                 measurement_map.mval.digest = Some((hash_algo as i64, value.into()));
             }
-            DEBUG_INFORMATION => {
-                measurement_map.mval.raw_value = Some(Tagged::new(value.into()));
-            }
             VERSION => {
                 let version = std::str::from_utf8(value)
                     .map_err(|_| Error::message("The version measurement isn't UTF-8"))?;
@@ -556,7 +553,7 @@ pub fn generate_direct_manifest<'a>(
                 let value = u32::from_le_bytes([svn[0], svn[1], svn[2], svn[3]]) as i64;
                 measurement_map.mval.svn = Some(Tagged::<552, i64>::new(value));
             }
-            RAW_BIT_STREAM | 0xFF => {
+            DEBUG_INFORMATION | RAW_BIT_STREAM | 0xFF => {
                 // raw-value
                 measurement_map.mval.raw_value = Some(Tagged::new(value.into()));
             }
