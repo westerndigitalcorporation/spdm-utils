@@ -513,13 +513,13 @@ pub fn generate_direct_manifest<'a>(
         }
     }
 
-    let mut records = records.iter();
+    let mut records_iter = records.iter();
 
     for measurement_map in measurement_maps {
         if measurement_map.mval.spdm_indirect.is_none() {
             continue;
         }
-        let (dmtf_spec_measure_type, record) = records
+        let (dmtf_spec_measure_type, record) = records_iter
             .next()
             .ok_or_else(|| Error::message("Missing measurement record"))?;
 
