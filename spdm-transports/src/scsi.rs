@@ -728,7 +728,7 @@ pub fn cmd_scsi_get_sec_info(path: &String) -> Result<(), Errno> {
     // 1. Open device
     let dev = BlkDev::new(path, OFlag::O_RDWR)?;
     // The actual buffer has a fixed length much larger
-    let bufsz = 256;
+    let bufsz = SG_SECTOR_SIZE;
     // 2. Generate command
     let mut cmd = SgCmd::gen_security_protocols_list(
         SCSI_SEC_IN_OUT_CDB_LEN as u8,
