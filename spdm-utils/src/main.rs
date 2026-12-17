@@ -806,8 +806,7 @@ async fn main() -> Result<(), ()> {
         }
 
         if need_root {
-            error!("This transport operation requires root privileges");
-            return Err(());
+            warn!("This transport operation generally requires root privileges");
         }
     }
 
