@@ -398,6 +398,14 @@ impl SpdmContext {
         ret
     }
 
+    /// Clear all information about the current connection (negotiated
+    /// state, sessions and transcripts). The local configuration, such as
+    /// capabilities, algorithms, certificates and the registered
+    /// callbacks, is preserved.
+    pub fn reset(&self) {
+        unsafe { libspdm_reset_context(self.context) }
+    }
+
     /// Register the device send and receive message callbacks libspdm
     /// uses to exchange messages over the transport.
     pub fn register_device_io(

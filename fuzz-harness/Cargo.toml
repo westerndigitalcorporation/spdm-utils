@@ -1,0 +1,24 @@
+[package]
+name = "spdm-fuzz-harness"
+repository = "https://github.com/westerndigitalcorporation/SPDM-Utils"
+description = "In-process fuzzing harnesses for the SPDM-Utils requester and responder"
+version = "1.0.0"
+authors = [
+    "Alistair Francis <alistair.francis@wdc.com>",
+    "Wilfred Mallawa <wilfred.mallawa@wdc.com",
+]
+edition = "2024"
+build = "build.rs"
+publish = false
+
+[dependencies]
+libspdm = { path = "../libspdm" }
+# Not used directly, this makes sure the libspdm-sys build script (which
+# generates the certificates) runs before ours, see build.rs.
+libspdm-sys = { path = "../libspdm-sys" }
+nix = { version = "0.29", features = ["fs"] }
+spdm-transports = { path = "../spdm-transports" }
+spdm-utils = { path = "../spdm-utils" }
+
+[lints]
+workspace = true

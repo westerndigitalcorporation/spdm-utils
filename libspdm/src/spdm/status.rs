@@ -6,6 +6,8 @@ pub const _LIBSPDM_STATUS_SUCCESS: u32 = 0x0;
 pub const LIBSPDM_STATUS_UNSUPPORTED_CAP: u32 = 0x2;
 pub const LIBSPDM_STATUS_INVALID_MSG_FIELD: u32 = 0x5;
 pub const LIBSPDM_STATUS_INVALID_MSG_SIZE: u32 = 0x6;
+pub const LIBSPDM_STATUS_SEND_FAIL: u32 = 0x8004_0000;
+pub const LIBSPDM_STATUS_RECEIVE_FAIL: u32 = 0x8004_0001;
 
 /// Returns the severity of the status.
 #[macro_export]
