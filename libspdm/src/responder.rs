@@ -676,6 +676,49 @@ pub fn register_algs_negotiated_callback(context: &SpdmContext, cert_mode: CertM
     }
 }
 
+/// Callback invoked by libspdm whenever an SPDM session changes state.
+///
+/// # Safety
+///
+/// Called directly by libspdm with a valid `spdm_context`.
+#[allow(non_upper_case_globals)]
+pub unsafe extern "C" fn device_session_state_callback(
+    _spdm_context: *mut c_void,
+    session_id: u32,
+    session_state: libspdm_session_state_t,
+) {
+    match session_state {
+        libspdm_session_state_t_LIBSPDM_SESSION_STATE_HANDSHAKING => {
+            info!("session 0x{:08x} state changed to HANDSHAKING", session_id);
+        }
+        libspdm_session_state_t_LIBSPDM_SESSION_STATE_ESTABLISHED => {
+            info!("session 0x{:08x} state changed to ESTABLISHED", session_id);
+        }
+        libspdm_session_state_t_LIBSPDM_SESSION_STATE_NOT_STARTED => {
+            warn!(
+                "session 0x{:08x} state changed to NOT_STARTED (session ended or reset via GET_VERSION)",
+                session_id
+            );
+        }
+        _ => {
+            unreachable!(
+                "session 0x{:08x} state changed to unknown ({:?})",
+                session_id, session_state
+            );
+        }
+    }
+}
+
+/// Register the session state callback handler with the SpdmContext
+pub fn register_session_state_callback(context: &SpdmContext) {
+    unsafe {
+        libspdm_register_session_state_callback_func(
+            context.as_ptr(),
+            Some(device_session_state_callback),
+        );
+    }
+}
+
 /// Buffer used by libspdm to accumulate the requester certificate chain
 /// during encapsulated GET_CERTIFICATE requests.
 /// libspdm retains this buffer after the handler returns, so it cannot be

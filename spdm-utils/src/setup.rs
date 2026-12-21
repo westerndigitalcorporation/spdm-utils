@@ -166,6 +166,7 @@ pub fn setup_responder(
     })?;
 
     responder::register_algs_negotiated_callback(cntx, model);
+    responder::register_session_state_callback(cntx);
     responder::register_encap_flow_handler(cntx);
 
     Ok(())
