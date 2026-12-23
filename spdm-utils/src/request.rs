@@ -677,6 +677,30 @@ pub fn prepare_request(
         RequestCode::Custom { value: _ } => {
             unimplemented!()
         }
+        RequestCode::Raw { message } => {
+            let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02x}")).collect::<String>();
+            // Machine readable lines, used by test harnesses to check how
+            // the responder handled the message.
+            debug!("RAW_REQUEST {}", hex(&message));
+            match cntx.send_receive_raw(session, &message) {
+                Ok(response) => {
+                    debug!("RAW_RESPONSE {}", hex(&response));
+                    match response.get(1) {
+                        Some(&code) if code == SPDM_ERROR as u8 => info!(
+                            "Responder returned ERROR (ErrorCode 0x{:02x}, ErrorData 0x{:02x})",
+                            response.get(2).unwrap_or(&0),
+                            response.get(3).unwrap_or(&0)
+                        ),
+                        Some(code) => info!("Responder returned response code 0x{code:02x}"),
+                        None => warn!("Responder returned a truncated response"),
+                    }
+                }
+                Err(ret) => {
+                    error!("Failed to send/receive the raw message: 0x{ret:x}");
+                    return Err(ret);
+                }
+            }
+        }
     }
 
     Ok(())

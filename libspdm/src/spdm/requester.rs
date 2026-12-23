@@ -772,6 +772,48 @@ impl SpdmContext {
         Ok(())
     }
 
+    /// Send `request` as-is and return the raw response.
+    ///
+    /// The message in request is directly sent, with no checks or
+    /// modifications made. This allows sending invalid or unsupported messages
+    /// to a responder.
+    ///
+    /// The response isn't validated either and is directly returned if
+    /// and error doesn't occur. The libspdm transcript is not updated
+    /// and other connection settings are unchanged.
+    pub fn send_receive_raw(
+        &self,
+        session_id: Option<u32>,
+        request: &[u8],
+    ) -> Result<Vec<u8>, u32> {
+        let session_id_ptr = match session_id {
+            Some(id) => &id as *const u32,
+            None => ptr::null(),
+        };
+
+        let mut response = vec![0u8; LIBSPDM_MAX_SPDM_MSG_SIZE as usize];
+        let mut response_size = response.len();
+
+        let ret = unsafe {
+            libspdm_send_receive_data(
+                self.as_ptr(),
+                session_id_ptr,
+                false,
+                request.as_ptr() as *const c_void,
+                request.len(),
+                response.as_mut_ptr() as *mut c_void,
+                &mut response_size,
+            )
+        };
+        if LibspdmReturnStatus::libspdm_status_is_error(ret) {
+            return Err(ret);
+        }
+
+        response.truncate(response_size);
+
+        Ok(response)
+    }
+
     /// Send a GET_CSR request, filling `csr` and returning the size of
     /// the CSR in bytes.
     pub fn get_csr(&self, csr: &mut [u8]) -> Result<usize, u32> {

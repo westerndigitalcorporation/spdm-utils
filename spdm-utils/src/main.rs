@@ -233,6 +233,15 @@ enum Commands {
         ///     Sub-argument is a user specified u32 value. This feature is
         ///     currently unsupported.
         ///
+        ///  - [RAW or raw]
+        ///
+        ///     Send an arbitrary SPDM message provided as a hex string and
+        ///     print the response. No libspdm state or capability checks are
+        ///     applied, so this can be used to send out-of-order or malformed
+        ///     messages.
+        ///
+        ///     For example: `get-version,raw[13e00100],raw[14:83:00:ff]`
+        ///
         ///  A list of request maybe specified in the following format:
         ///
         ///     - get-version,get-capabilities,negotiate-algorithms
