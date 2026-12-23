@@ -75,6 +75,40 @@ pub enum RequestCode {
     Custom {
         value: u32,
     },
+    Raw {
+        #[clap(value_parser = parse_hex_message)]
+        message: ::std::vec::Vec<u8>,
+    },
+}
+
+/// # Summary
+///
+/// Parse a hex encoded SPDM message, e.g. `10840000`, for the `raw` request.
+/// Whitespace, `:`, `_` and `-` separators are ignored. The message must
+/// contain at least the `SPDMVersion` and `RequestResponseCode` bytes.
+pub fn parse_hex_message(s: &str) -> Result<Vec<u8>, String> {
+    let hex: String = s
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, ':' | '_' | '-'))
+        .collect();
+
+    if !hex.len().is_multiple_of(2) {
+        return Err(format!("Odd number of hex digits in '{s}'"));
+    }
+
+    let message = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
+        .collect::<Result<Vec<u8>, _>>()
+        .map_err(|e| format!("Invalid hex message '{s}': {e}"))?;
+
+    if message.len() < 2 {
+        return Err(
+            "A raw message should have at least the SPDMVersion and RequestResponseCode".into(),
+        );
+    }
+
+    Ok(message)
 }
 
 impl std::str::FromStr for RequestCode {
@@ -256,6 +290,15 @@ impl std::str::FromStr for RequestCode {
                     Err(s.to_string())
                 }
             }
+            "RAW" | "raw" => match subargs {
+                Some(hex) => Ok(RequestCode::Raw {
+                    message: parse_hex_message(hex)?,
+                }),
+                None => {
+                    error!("raw requires the message, e.g. raw[10840000]");
+                    Err(s.to_string())
+                }
+            },
             _ => {
                 error!("Unsupported request code: {}", s);
                 Err(s.to_string())
@@ -427,6 +470,27 @@ mod tests {
                 RequestCode::Custom { value: 1234 }
             ]
         );
+    }
+
+    #[test]
+    fn test_parse_raw_request() {
+        assert_eq!(
+            parse_request_codes("get-version,raw[13e00100],raw[14:83:00:ff]").unwrap(),
+            vec![
+                RequestCode::GetVersion {},
+                RequestCode::Raw {
+                    message: vec![0x13, 0xe0, 0x01, 0x00]
+                },
+                RequestCode::Raw {
+                    message: vec![0x14, 0x83, 0x00, 0xff]
+                },
+            ]
+        );
+        // Missing message, odd length, non-hex, too short
+        assert!(parse_request_codes("raw").is_err());
+        assert!(parse_request_codes("raw[138]").is_err());
+        assert!(parse_request_codes("raw[13zz]").is_err());
+        assert!(parse_request_codes("raw[13]").is_err());
     }
 
     #[test]
